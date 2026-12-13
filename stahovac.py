@@ -31,13 +31,14 @@ from PyQt6.QtWidgets import (
 
 import stahovani as S
 import fronta as F
+import sberac as SB
 from uloziste import StorageDialog
 from schranka import ClipboardWatcher
 from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, NavButton, SettingRow,
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 
 # ------------------------------------------------------------------ cesty
 
@@ -48,8 +49,9 @@ EXE_EXT = ".exe" if os.name == "nt" else ""
 
 
 def bundled(name):
-    """Program přibalený vedle aplikace (yt-dlp, ffmpeg), jinak None."""
-    for d in (EXE_DIR, os.path.join(EXE_DIR, "bin")):
+    """Program přibalený vedle aplikace nebo stažený při první přípravě (yt-dlp, ffmpeg…), jinak None."""
+    from nastroje import TOOLS_DIR
+    for d in (EXE_DIR, os.path.join(EXE_DIR, "bin"), TOOLS_DIR):
         p = os.path.join(d, name + EXE_EXT)
         if os.path.isfile(p):
             return p
@@ -70,6 +72,8 @@ else:
                               "stahovac")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 QUEUE_PATH = os.path.join(CONFIG_DIR, "fronta.json")
+COLLECT_PATH = os.path.join(CONFIG_DIR, "sberac.json")
+P_QUEUE, P_COLLECT, P_ACC, P_SET = range(4)
 LEGACY_CONFIG = os.path.join(os.path.expanduser("~"), ".prima_downloader.json")
 
 
@@ -166,7 +170,8 @@ def load_config():
             data = json.load(f)
         cfg["theme"] = data.get("theme", cfg["theme"])
         cfg["show_log"] = data.get("show_log", False)
-        for k in ("parallel", "auto_start", "watch_clipboard", "clip_supported", "notify"):
+        for k in ("parallel", "auto_start", "watch_clipboard", "clip_supported", "notify", "paste_target",
+                  "collector_check", "hidden_cols", "col_widths", "split_v", "setup_done"):
             if k in data:
                 cfg[k] = data[k]
         if not data.get("clip_v2"):
@@ -943,6 +948,8 @@ class MainWindow(QMainWindow):
         self.clipw.info.connect(self.log)
         if self.cfg.get("watch_clipboard"):
             self.clipw.start()
+        self._clip_seen = QApplication.clipboard().text() or ""   # starý obsah schránky nenačítat
+        QTimer.singleShot(900, self.first_run)
         if not self.tools.get("ytdlp"):
             self.log("⚠ yt-dlp nebyl nalezen – videa nepůjde stahovat (Nastavení → Nástroje).\n")
         if not find_ffmpeg():
@@ -963,7 +970,7 @@ class MainWindow(QMainWindow):
         self.a = {
             "url": act("Otevřít URL…", self.open_url, "Ctrl+N", "link", "accent"),
             "torrent": act("Otevřít torrent soubor…", self.open_torrent, "Ctrl+T", "plusc", "accent"),
-            "paste": act("Vložit odkazy ze schránky", self.add_from_clipboard, "Ctrl+Shift+V", "clipboard"),
+            "paste": act("Vložit odkazy (Ctrl+V)", self.paste_links, None, "clipboard"),
             "grab": act("Odkazy ze stránky…", self.link_grabber, "Ctrl+G", "globe"),
             "storage": act("Moje úložiště…", self.storage, "Ctrl+U", "cloud"),
             "folder": act("Otevřít složku se staženými", self.open_dir, "Ctrl+O", "folder"),
@@ -985,6 +992,10 @@ class MainWindow(QMainWindow):
             "quit": act("Ukončit", self.quit_app, "Ctrl+Q", "power"),
             "find": act("Hledat ve frontě", lambda: (self.go(0), self.e_search.setFocus()), "Ctrl+F", "search"),
         }
+        # Ctrl+V v okně = přidat odkazy ze schránky (v textových polích zůstává normální vkládání)
+        self.a["paste"].setShortcuts([QKeySequence(QKeySequence.StandardKey.Paste), QKeySequence("Ctrl+Shift+V"),
+                                      QKeySequence("Shift+Insert")])
+        self.a["paste"].setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.act_clip = QAction("Automaticky přidávat odkazy ze schránky do fronty", self)
         self.act_clip.setCheckable(True)
         self.act_clip.setChecked(self.cfg.get("watch_clipboard", True))
@@ -1057,6 +1068,8 @@ class MainWindow(QMainWindow):
         h.addWidget(self.build_sidebar())
         self.pages = QStackedWidget()
         self.pages.addWidget(self.build_queue_page())
+        self.collector = SB.CollectorPage(self, COLLECT_PATH)
+        self.pages.addWidget(self.collector)
         self.pages.addWidget(self.build_accounts_page())
         self.pages.addWidget(self.build_settings_page())
         h.addWidget(self.pages, 1)
@@ -1084,8 +1097,8 @@ class MainWindow(QMainWindow):
         v.addLayout(brand)
         v.addSpacing(18)
         self.nav = []
-        for i, (text, ic) in enumerate((("Stahování", "download"), ("Účty a přihlášení", "key"),
-                                        ("Nastavení", "settings"))):
+        for i, (text, ic) in enumerate((("Stahování", "download"), ("Sběrač odkazů", "link"),
+                                        ("Účty a přihlášení", "key"), ("Nastavení", "settings"))):
             b = NavButton(text, ic, self.theme)
             b.clicked.connect(lambda _c, i=i: self.go(i))
             self.nav.append(b)
@@ -1300,7 +1313,7 @@ class MainWindow(QMainWindow):
         t.setObjectName("emptytitle")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(t)
-        s = QLabel("Zkopírujte odkaz v prohlížeči (Ctrl+C) – Stahovač ho převezme sám.\n"
+        s = QLabel("Zkopírujte odkaz v prohlížeči (Ctrl+C) a tady stiskněte Ctrl+V.\n"
                    "Nebo použijte Otevřít URL, přetáhněte odkaz či .torrent do okna.")
         s.setObjectName("hint")
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1424,6 +1437,16 @@ class MainWindow(QMainWindow):
         self.ch_clip.toggled.connect(self.act_clip.setChecked)
         row(g, "Automaticky přidávat ze schránky", "Odkaz zkopírovaný v prohlížeči (Ctrl+C) se přidá do fronty "
             "sám, i když je okno na pozadí.", self.ch_clip, "clipboard")
+        self.cb_target = combo(["do Sběrače odkazů", "rovnou do fronty"], 180)
+        self.cb_target.setCurrentIndex(0 if self.cfg.get("paste_target", "collector") == "collector" else 1)
+        self.cb_target.currentIndexChanged.connect(
+            lambda i: (self.cfg.__setitem__("paste_target", "collector" if i == 0 else "queue"), save_config(self.cfg)))
+        row(g, "Ctrl+V a schránka posílají odkazy", "Ve Sběrači odkazy zkontrolujete a vyberete, co stáhnout.",
+            self.cb_target, "link")
+        self.ch_check = tg(self.cfg.get("collector_check", True))
+        self.ch_check.toggled.connect(lambda v: (self.cfg.__setitem__("collector_check", v), save_config(self.cfg)))
+        row(g, "Ověřovat odkazy ve Sběrači", "Zjistit název, velikost a dostupnost (na pozadí).",
+            self.ch_check, "check")
         self.ch_clipsup = tg(self.cfg.get("clip_supported", True))
         self.ch_clipsup.toggled.connect(lambda v: (self.cfg.__setitem__("clip_supported", v), save_config(self.cfg)))
         row(g, "Jen stažitelné odkazy", "Běžné webové stránky ze schránky přeskočit.", self.ch_clipsup, "check")
@@ -1521,6 +1544,10 @@ class MainWindow(QMainWindow):
             row(g, name, desc, st, "wrench", first)
             first = False
         rowb = QHBoxLayout()
+        b = QPushButton("Stáhnout chybějící…")
+        b.setObjectName("primary")
+        b.clicked.connect(self.setup_tools)
+        rowb.addWidget(b)
         b = QPushButton("Zkontrolovat znovu")
         b.clicked.connect(lambda: (self.detect_tools(), self.refresh_tools()))
         rowb.addWidget(b)
@@ -1615,6 +1642,7 @@ class MainWindow(QMainWindow):
         for r in self.setting_rows:
             r.recolor(t)
         self.filters.recolor()
+        self.collector.recolor()
         self.refresh_accounts()
         self.refresh_tools()
         self.refresh_table()
@@ -1675,25 +1703,44 @@ class MainWindow(QMainWindow):
             if u in known:
                 continue
             known.add(u)
-            title = ""
+            ex = dict((extras or {}).get(u, {}))
+            title = ex.pop("_title", "")
             if u.startswith("rclone:"):
                 title = u[7:]
             elif os.path.isfile(u):
                 title = os.path.basename(u)
             self.items.append({"id": self.next_id, "url": u, "title": title, "kind": "", "added": time.time(),
                                "status": "Čeká", "pct": 0.0, "speed": "", "eta": "", "size": "",
-                               "msg": "", "opts": dict(opts), "extra": (extras or {}).get(u, {})})
+                               "msg": "", "opts": dict(opts), "extra": ex})
             self.next_id += 1
             n += 1
         self.refresh_table()
         self.toast(f"Přidáno do fronty: {n}" if n else "Odkaz už ve frontě je")
         self.save_all()
-        if n and self.pages.currentIndex() != 0:
-            self.go(0)
+        if n and self.pages.currentIndex() not in (P_QUEUE, P_COLLECT):
+            self.go(P_QUEUE)
         auto = self.cfg.get("auto_start") if start is None else start
         if n and (auto or self.running):
             self.start_queue() if not self.running else self.pump()
         return n
+
+    def paste_links(self):
+        w = QApplication.focusWidget()
+        if isinstance(w, (QLineEdit, QPlainTextEdit)) and not w.isReadOnly():
+            w.paste()               # do textového pole vložit text jako obvykle
+            return
+        text = QApplication.clipboard().text()
+        self._clip_seen = text
+        if not self.tokens(text):
+            self.toast("Ve schránce není žádný odkaz")
+            return
+        if self.cfg.get("paste_target", "collector") == "queue":
+            if self.pages.currentIndex() != P_QUEUE:
+                self.go(P_QUEUE)
+            self.add_urls(text)
+        else:
+            self.go(P_COLLECT)
+            self.collector.paste()
 
     def open_url(self):
         clip = QApplication.clipboard().text()
@@ -1705,7 +1752,60 @@ class MainWindow(QMainWindow):
     def link_grabber(self):
         d = LinkGrabberDialog(self, "")
         if d.exec() and d.chosen:
-            self.add_urls(d.chosen)
+            self.collector.add(d.chosen)
+            self.go(P_COLLECT)
+
+    def first_run(self):
+        """Při prvním spuštění automaticky stáhnout chybějící nástroje."""
+        import nastroje as N
+        self.detect_tools()
+        missing = [k for k, _n, _d, req, _s in N.specs() if not self.tools.get(k)]
+        need = [k for k, _n, _d, req, _s in N.specs() if req and not self.tools.get(k)]
+        if missing and not self.cfg.get("setup_done"):
+            N.SetupDialog(self, auto=True).exec()
+        elif need:
+            self.toast("Chybí nástroje ke stahování – Nastavení → Nástroje → Stáhnout chybějící", 8000)
+
+    def setup_tools(self):
+        import nastroje as N
+        N.SetupDialog(self, auto=False).exec()
+
+    def tools_changed(self):
+        self.detect_tools()
+        self.refresh_tools()
+        has = bool(self.tools.get("aria2c"))
+        self.ch_aria.setEnabled(has)
+        self.sp_conn.setEnabled(has)
+        if has:
+            self.r_aria.desc.setText("Více spojení na soubor, navazování, torrenty.")
+        save_config(self.cfg)
+
+    def check_env(self):
+        return {"tools": dict(self.tools), "media_domains": self.media_domains,
+                "account": self.account_lookup, "auth": auth_args}
+
+    def set_collector_badge(self, n):
+        if hasattr(self, "nav") and len(self.nav) > P_COLLECT:
+            self.nav[P_COLLECT].set_badge(n, "accent2")
+
+    def copy_text(self, text):
+        self.clipw.ignore_current(text)
+        self._clip_seen = text
+        self.ignore_clip = True
+        QApplication.clipboard().setText(text)
+        QTimer.singleShot(500, lambda: setattr(self, "ignore_clip", False))
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        # Wayland: na pozadí schránku často nevidíme – přečíst ji při přepnutí do okna
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and \
+                self.cfg.get("watch_clipboard") and hasattr(self, "clipw"):
+            QTimer.singleShot(150, self.check_clipboard_now)
+
+    def check_clipboard_now(self):
+        text = QApplication.clipboard().text() or ""
+        if text and text != getattr(self, "_clip_seen", "") and self.tokens(text):
+            self.on_clipboard(text)
 
     # ================================================================ tabulka fronty
     def visible_ids(self):
@@ -2062,7 +2162,7 @@ class MainWindow(QMainWindow):
                 if p:
                     return p
             return None
-        sz = find("7z", "7za", "7zz")
+        sz = find("7z", "7za", "7zz", "7zr")
         if not sz and os.name == "nt":
             for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
                 p = os.path.join(base, "7-Zip", "7z.exe")
@@ -2071,7 +2171,7 @@ class MainWindow(QMainWindow):
         self.tools = {"ytdlp": ytdlp_base(), "aria2c": find("aria2c"), "rclone": find("rclone"),
                       "7z": sz, "megadl": find("megadl"), "ffmpeg": find_ffmpeg()}
 
-    TOOL_ROWS = [("yt-dlp", "ytdlp", "videa z 1800+ webů", "pip install -U yt-dlp"),
+    TOOL_ROWS = [("yt-dlp", "ytdlp", "videa z 1800+ webů", "Stáhnout chybějící"),
                  ("ffmpeg", "ffmpeg", "slučování videa a zvuku", "dnf install ffmpeg"),
                  ("aria2c", "aria2c", "rychlé soubory a torrenty", "dnf install aria2"),
                  ("rclone", "rclone", "cloudová úložiště", "dnf install rclone"),
@@ -2187,9 +2287,9 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(i)
         for k, b in enumerate(self.nav):
             b.setChecked(k == i)
-        if i == 1:
+        if i == P_ACC:
             self.refresh_accounts()
-        if i == 2:
+        if i == P_SET:
             self.refresh_tools()
 
     def page_header(self, lay, title, sub):
@@ -2427,9 +2527,17 @@ class MainWindow(QMainWindow):
         urls = self.tokens(text)
         if self.cfg.get("clip_supported", True):
             urls = [u for u in urls if self.downloadable(u)]
-        everything = {it["url"] for it in self.items}
+        self._clip_seen = text
+        everything = {it["url"] for it in self.items} | {x["url"] for x in self.collector.links}
         urls = [u for u in urls if u not in everything]
         if not urls:
+            return
+        if self.cfg.get("paste_target", "collector") == "collector":
+            n = self.collector.add(urls)
+            if n:
+                self.toast(f"Ze schránky do Sběrače: {n}")
+                if not self.isActiveWindow():
+                    self.notify("Přidáno do Sběrače odkazů", f"{n} odkaz(ů) ze schránky")
             return
         before = len(self.items)
         n = self.add_urls(urls, quiet=True)

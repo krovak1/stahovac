@@ -21,6 +21,8 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
   soubory s výběrem, co stahovat
 - vzhled v duchu aplikace Strážce – motivy Tmavý, Světlý a Mušle
 - fronta se **souběžným stahováním**, pozastavení / pokračování, obnova fronty po restartu
+- **Sběrač odkazů** – zkopírujte klidně 50 odkazů najednou a v programu stiskněte **Ctrl+V**; odkazy se
+  ověří (název, velikost, dostupnost) a vybrané pošlete do fronty jedním tlačítkem
 - **Odkazy ze stránky** (Ctrl+G) – najde na webu odkazy na soubory, hostingy, videa a torrenty
 - **sledování schránky** – odkaz zkopírovaný v prohlížeči (Ctrl+C) se přidá sám, i když je okno na pozadí
   (KDE: přes Klipper, jiný Wayland: wl-clipboard, X11/Windows: přímo); běžné stránky se přeskočí
@@ -33,8 +35,10 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
 - Linux: `./spustit.sh` (doinstaluje PyQt6 a yt-dlp)
 - Windows: `spustit.bat`
 
-Doporučené nástroje: **ffmpeg** (videa), **aria2** (rychlé soubory, torrenty), **rclone** (úložiště),
-**7-Zip** (RAR/7z), **megatools** (Mega). Stav zjistíte v Nápověda → Stav nástrojů.
+Při prvním spuštění si Stahovač **sám stáhne chybějící nástroje** – yt-dlp, ffmpeg, aria2c, rclone a 7-Zip –
+do uživatelské složky (`~/.local/share/stahovac/bin`, ve Windows `%LOCALAPPDATA%\stahovac\bin`), bez hesla.
+Na Linuxu je možné je místo toho nainstalovat přes systém (dnf/apt/pacman/zypper). Kdykoli později:
+Nastavení → Nástroje → **Stáhnout chybějící**. Mega vyžaduje balíček **megatools**.
 
 ## Balíčky
 Po každém nahrání na GitHub se balíčky sestaví automaticky (GitHub Actions) a objeví se

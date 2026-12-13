@@ -65,6 +65,8 @@ class ClipboardWatcher(QObject):
             QApplication.clipboard().dataChanged.disconnect(self._qt_changed)
         except TypeError:
             pass
+        if getattr(self, "poll", None):
+            self.poll.stop()
         if self.klipper:
             try:
                 from PyQt6.QtDBus import QDBusConnection
@@ -108,10 +110,13 @@ class ClipboardWatcher(QObject):
         reg = bus.interface().isServiceRegistered(KLIPPER[0])
         if not (reg.isValid() and reg.value()):
             return False
-        ok = bus.connect(*KLIPPER, "clipboardHistoryUpdated", self._klipper_changed)
-        if ok:
-            self.klipper = QDBusInterface(*KLIPPER, bus)
-        return bool(ok)
+        bus.connect(*KLIPPER, "clipboardHistoryUpdated", self._klipper_changed)
+        self.klipper = QDBusInterface(*KLIPPER, bus)
+        # pojistka: některé verze Plasmy signál neposílají – obsah se proto i pravidelně čte
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self._klipper_read)
+        self.poll.start(1200)
+        return True
 
     @pyqtSlot()
     def _klipper_changed(self):
