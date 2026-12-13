@@ -461,3 +461,27 @@ def vline():
     f = QFrame()
     f.setObjectName("vline")
     return f
+
+
+# ---------------------------------------------------------------- bezpečné uvolnění vláken
+_RETIRED = set()
+
+
+def retire_thread(th):
+    """Vlákno, které už nepotřebujeme, podržet, dokud opravdu neskončí.
+    (Zahození běžícího QThread shodí celý program – „QThread: Destroyed while thread is still running“.)"""
+    if th is None:
+        return
+    try:
+        if not th.isRunning():
+            return
+    except RuntimeError:
+        return
+    _RETIRED.add(th)
+    th.finished.connect(lambda: _RETIRED.discard(th))
+
+
+def keep_thread(th):
+    """Podržet spuštěné vlákno i po zavření okna, které ho vytvořilo, dokud neskončí."""
+    _RETIRED.add(th)
+    th.finished.connect(lambda: _RETIRED.discard(th))

@@ -34,11 +34,12 @@ import fronta as F
 import sberac as SB
 from uloziste import StorageDialog
 from schranka import ClipboardWatcher
+import vzhled as V
 from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, NavButton, SettingRow,
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.5"
+APP_VERSION = "3.5.1"
 
 # ------------------------------------------------------------------ cesty
 
@@ -794,6 +795,7 @@ class LinkGrabberDialog(QDialog):
         self.th = FetchLinks(url, self.main.opener_for(url))
         self.th.done.connect(self.found)
         self.th.start()
+        V.keep_thread(self.th)
 
     def found(self, links, err):
         self.btn_search.setEnabled(True)
@@ -2030,7 +2032,6 @@ class MainWindow(QMainWindow):
         t.log.connect(self.log)
         t.details.connect(self.on_details)
         t.finished_item.connect(self.on_done_wrap)
-        t.finished.connect(t.deleteLater)
         self.tasks[it["id"]] = t
         self.update_row(it["id"])
         self.update_count()
@@ -2750,7 +2751,7 @@ class MainWindow(QMainWindow):
             self.update_count()
 
     def on_done(self, iid, res, msg):
-        self.tasks.pop(iid, None)
+        V.retire_thread(self.tasks.pop(iid, None))
         it = self.by_id.get(iid)
         if it and it in self.items:
             if res == "Zastaveno" and iid in self.pausing:

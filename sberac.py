@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBut
                              QFileDialog, QMenu, QApplication, QStackedWidget)
 
 import stahovani as S
+import vzhled as V
 from vzhled import icon, icon_pixmap, Toggle, vline
 
 
@@ -398,14 +399,13 @@ class CollectorPage(QWidget):
             lk["status"] = "Ověřuji…"
             th = CheckThread(cid, lk["url"], self.main.check_env())
             th.done.connect(self.on_checked)
-            th.finished.connect(th.deleteLater)
             self.threads[cid] = th
             th.start()
             self.update_row(cid)
         self.update_sub()
 
     def on_checked(self, cid, res):
-        self.threads.pop(cid, None)
+        V.retire_thread(self.threads.pop(cid, None))
         lk = self.by_id(cid)
         if lk:
             lk.update({k: v for k, v in res.items() if k in ("name", "size", "status", "kind", "msg") and

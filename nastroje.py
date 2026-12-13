@@ -329,6 +329,8 @@ class SetupDialog(QDialog):
         self.thread.log.connect(self.on_log)
         self.thread.finished.connect(self.on_all_done)
         self.thread.start()
+        import vzhled
+        vzhled.keep_thread(self.thread)
 
     def on_progress(self, key, pct, text):
         st, pb = self.rows[key]
@@ -373,5 +375,7 @@ class SetupDialog(QDialog):
     def closeEvent(self, e):
         if self.thread and self.thread.isRunning():
             self.thread.stop()
-            self.thread.wait(3000)
+            for sig in (self.thread.progress, self.thread.finished_tool, self.thread.log):
+                sig.disconnect()
+            self.thread.finished.disconnect(self.on_all_done)
         super().closeEvent(e)
