@@ -66,6 +66,13 @@ def check_link(url, env):
         if name == "Mega":
             r["status"] = "Neověřeno"
             return r
+        if any(name == n for n, *_x in S._H.EXTRA):   # jen přehled ze stránky – nečerpá kredit
+            try:
+                r.update(S._H.page_info(url, acc))
+            except Exception as e:
+                msg = f"HTTP {e.code}" if hasattr(e, "code") else nice_error(str(e))
+                r.update(status="Nedostupné", msg=msg)
+            return r
 
         class _T:            # minimální „úloha“ pro resolver hostingu
             pass

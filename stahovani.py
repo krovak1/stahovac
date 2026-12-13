@@ -310,6 +310,8 @@ class Plan:
         self.cookiefile = kw.get("cookiefile")
         self.auth = kw.get("auth")          # (user, password) pro aria2c
         self.extractable = kw.get("extractable", True)
+        self.conns = kw.get("conns")        # max. spojení (hostingy zdarma často jen 1)
+        self.hls = kw.get("hls", False)     # proud .m3u8 → stáhnout přes yt-dlp
 
 
 _ws_tokens = {}
@@ -458,6 +460,8 @@ HOSTERS = [
     ("MediaFire", ["mediafire.com"], resolve_mediafire, "#1299f3"),
     ("Mega", ["mega.nz", "mega.co.nz", "mega.io"], resolve_mega, "#d9272e"),
 ]
+import hostingy as _H                              # noqa: E402  (Fastshare, Datoid, Hellspy, …)
+HOSTERS += [(n, ds, fn, c) for n, ds, fn, c, _k in _H.EXTRA]
 HOSTER_DOMAINS = [d for _n, ds, _r, _c in HOSTERS for d in ds]
 
 
@@ -576,7 +580,13 @@ class Task(QThread):
             self.titled.emit(self.iid, "", name)
             self.log.emit(f"\n━━━ {url}\n{name}: zjišťuji odkaz ke stažení…\n")
             self._logged = True
-            return self.plan_file(fn(self, url))
+            plan = fn(self, url)
+            if plan.title:
+                self.titled.emit(self.iid, plan.title, name)
+            if plan.hls:
+                self.url = plan.url
+                return self.plan_ytdlp(generic=True)
+            return self.plan_file(plan)
         if domain_match(host_of(url), self.env["media_domains"]):
             return self.plan_ytdlp()
         if looks_like_file(url):
@@ -638,6 +648,8 @@ class Task(QThread):
         out = self.opts["outdir"]
         os.makedirs(out, exist_ok=True)
         n = str(max(1, min(16, int(self.opts.get("connections", 8) or 8))))
+        if plan is not None and plan.conns:
+            n = str(plan.conns)
         cmd = [a, "-d", out, "-c", "--file-allocation=none", "--summary-interval=1",
                "--console-log-level=notice", "--download-result=hide", "--show-console-readout=false",
                "--enable-color=false",
@@ -659,6 +671,10 @@ class Task(QThread):
             if plan.opener is not None and len(plan.opener.jar):
                 fd, cf = tempfile.mkstemp(prefix="stahovac-cookies-", suffix=".txt")
                 os.close(fd)
+                far = int(time.time()) + 30 * 86400
+                for c in plan.opener.jar:          # relační cookies (bez data) by aria2 zahodil
+                    if not c.expires:
+                        c.expires = far
                 plan.opener.jar.save(cf, ignore_discard=True, ignore_expires=True)
                 self.cookie_tmp = cf
                 cmd.append(f"--load-cookies={cf}")
@@ -949,7 +965,14 @@ class Task(QThread):
                         pass
                     break
                 if status == "error":
-                    msg = st.get("errorMessage") or f"chyba aria2 (kód {st.get('errorCode')})"
+                    code = int(st.get("errorCode") or 0)
+                    msg = st.get("errorMessage") or f"chyba aria2 (kód {code})"
+                    if "exists, but a control file" in msg:
+                        m = re.search(r"File (.+?) exists", msg)
+                        msg = (f"Soubor {os.path.basename(m.group(1)) if m else ''} už v cílové složce existuje "
+                               "(nejde navázat) – smažte ho, nebo zvolte jinou složku")
+                    elif code in ARIA2_ERRORS and not re.search(r"[áčďéěíňóřšťúůýž]", msg):
+                        msg = f"{ARIA2_ERRORS[code]} ({msg[:120]})"
                     try:
                         self.rpc("aria2.forceShutdown")
                     except Exception:

@@ -1,0 +1,363 @@
+# -*- coding: utf-8 -*-
+"""
+Další souborové hostingy: Fastshare, Datoid, Hellspy, Sdílej, Prehraj.to, Rapidgator, 1fichier.
+
+Přihlášení se bere z Účtů (klíč = název hostingu malými písmeny):
+  * Jméno a heslo – API (Datoid, Rapidgator), přihlašovací formulář (ostatní),
+                    1fichier: do hesla API klíč (Premium)
+  * Cookies z prohlížeče – nejspolehlivější: stačí být na webu přihlášený ve Firefoxu/Chrome
+Bez přihlášení stahuje, co hosting zdarma dovolí (často pomalu; captcha opsat neumíme).
+"""
+
+import html
+import json
+import re
+import threading
+import urllib.parse
+import urllib.request
+
+import stahovani as S
+from stahovani import DownloadError, Plan, http_get, make_opener, safe_name
+
+_sessions = {}          # klíč účtu → přihlášený opener
+_lock = threading.Lock()
+
+
+# ------------------------------------------------------------------ pomocné
+
+def _page(op, url, data=None, headers=None):
+    final, h, body = http_get(op, url, data=data, headers=headers)
+    return final, h, body.decode("utf-8", "replace")
+
+
+def _acc(task, key):
+    try:
+        return task.account(key) or {}
+    except Exception:
+        return {}
+
+
+def _title(page):
+    for pat in (r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', r"<h1[^>]*>\s*([^<]{3,200}?)\s*</h1>",
+                r"<title>\s*([^<]+?)\s*</title>"):
+        m = re.search(pat, page, re.I)
+        if m:
+            t = html.unescape(m.group(1)).strip()
+            t = re.split(r"\s+[|–-]\s+(?:Fastshare|Datoid|Hellspy|Sdilej|Prehraj|Rapidgator|1fichier)", t, flags=re.I)[0]
+            return t.strip()
+    return ""
+
+
+def _size(page):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(B|kB|KB|MB|GB|TB|KiB|MiB|GiB|TiB)\b", page)
+    if not m:
+        return 0
+    n = float(m.group(1).replace(",", "."))
+    mult = {"b": 1, "kb": 1 << 10, "kib": 1 << 10, "mb": 1 << 20, "mib": 1 << 20,
+            "gb": 1 << 30, "gib": 1 << 30, "tb": 1 << 40, "tib": 1 << 40}[m.group(2).lower()]
+    return int(n * mult)
+
+
+def _gone(page):
+    return re.search(r"soubor (?:byl |nebyl )?(?:smazán|odstraněn|nenalezen|nalezen)|súbor (?:bol |nebol )?(?:zmazaný|odstránený|nájdený)|"
+                     r"file (?:was |has been )?(?:deleted|removed|not found)|404 not found|neexistuje", page, re.I)
+
+
+def _form_login(op, start_urls, user, pw):
+    """Obecné přihlášení: najde formulář s polem pro heslo, vyplní ho a odešle."""
+    for start in start_urls:
+        try:
+            final, _h, page = _page(op, start)
+        except Exception:
+            continue
+        for fm in re.finditer(r"<form\b([^>]*)>(.*?)</form>", page, re.I | re.S):
+            attrs, body = fm.group(1), fm.group(2)
+            if not re.search(r'type=["\']?password', body, re.I):
+                continue
+            action = re.search(r'action=["\']([^"\']*)', attrs, re.I)
+            target = urllib.parse.urljoin(final, html.unescape(action.group(1)) if action else final)
+            data = {}
+            for inp in re.finditer(r"<input\b[^>]*>", body, re.I):
+                tag = inp.group(0)
+                nm = re.search(r'name=["\']([^"\']+)', tag, re.I)
+                if not nm:
+                    continue
+                name = html.unescape(nm.group(1))
+                tp = (re.search(r'type=["\']?(\w+)', tag, re.I) or [None, "text"])[1].lower()
+                val = re.search(r'value=["\']([^"\']*)', tag, re.I)
+                val = html.unescape(val.group(1)) if val else ""
+                if tp == "password":
+                    data[name] = pw
+                elif tp in ("text", "email") and re.search(r"mail|login|user|name|jmeno|nick", name, re.I):
+                    data[name] = user
+                elif tp == "checkbox":
+                    if re.search(r"remember|perm|trvale|zapamat", name, re.I):
+                        data[name] = val or "on"
+                elif tp in ("hidden", "submit"):
+                    data.setdefault(name, val)
+            if pw not in data.values():
+                continue
+            try:
+                _f, _h, after = _page(op, target, data=data, headers={"Referer": final})
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    raise DownloadError("Přihlášení odmítnuto – zkontrolujte jméno a heslo")
+                raise
+            if re.search(r'type=["\']?password', after, re.I) and re.search(
+                    r"nesprávn|špatn|chybn|invalid|incorrect|wrong", after, re.I):
+                raise DownloadError("Přihlášení se nepovedlo – zkontrolujte jméno a heslo")
+            return True
+    return False
+
+
+def session(task, key, login_urls, special=None):
+    """Opener s přihlášením podle účtu (cookies z prohlížeče / souboru, nebo jméno a heslo)."""
+    acc = _acc(task, key)
+    mode = acc.get("mode", "none")
+    if mode in ("browser", "file"):
+        op = make_opener(acc, acc.get("cookiefile") if mode == "file" else None)
+        if not len(op.jar):
+            task.log.emit("⚠ Cookies se nepodařilo načíst – stahuji bez přihlášení\n")
+        return op, True
+    if mode == "password" and acc.get("user"):
+        sk = (key, acc["user"])
+        with _lock:
+            if sk in _sessions:
+                return _sessions[sk], True
+            op = make_opener()
+            ok = special(op, acc["user"], acc.get("password", "")) if special else False
+            if not ok:
+                ok = _form_login(op, login_urls, acc["user"], acc.get("password", ""))
+            if not ok:
+                task.log.emit("⚠ Přihlašovací formulář nenalezen – použijte v Účtech „Cookies z prohlížeče“\n")
+                return op, False
+            task.log.emit(f"{key}: přihlášeno\n")
+            _sessions[sk] = op
+            return op, True
+    return make_opener(), False
+
+
+def _find_link(page, base, patterns):
+    for pat in patterns:
+        m = re.search(pat, page, re.I)
+        if m:
+            return urllib.parse.urljoin(base, html.unescape(m.group(1)))
+    return None
+
+
+def _is_file(op, url):
+    try:
+        info = S.probe(op, url)
+        return None if info["html"] else info
+    except Exception:
+        return None
+
+
+def _scrape(task, url, name, key, login_urls, patterns, free_hint, special=None, conns_free=1):
+    op, logged = session(task, key, login_urls, special)
+    final, _h, page = _page(op, url)
+    if _gone(page) and not _find_link(page, final, patterns):
+        raise DownloadError(f"{name}: soubor neexistuje nebo byl smazán")
+    title = _title(page)
+    link = _find_link(page, final, patterns)
+    if link:
+        info = _is_file(op, link)
+        if info:
+            return Plan("http", url=info["url"], opener=op, filename=safe_name(info["name"]) or None,
+                        title=title or info["name"], conns=None if logged else conns_free)
+    if re.search(r"captcha|recaptcha|hcaptcha|g-recaptcha", page, re.I):
+        raise DownloadError(f"{name}: stažení zdarma vyžaduje opsat kód (captcha). {free_hint}")
+    if not logged:
+        raise DownloadError(f"{name}: bez přihlášení stáhnout nelze. {free_hint}")
+    if re.search(r"kredit|credit|dobít|nemáte dostatek|nedostatek", page, re.I):
+        raise DownloadError(f"{name}: na účtu není dost kreditu")
+    raise DownloadError(f"{name}: odkaz ke stažení nenalezen (změnil se web?). {free_hint}")
+
+
+HINT = "V Účtech u hostingu zadejte jméno a heslo, nebo „Cookies z prohlížeče“ (stačí být přihlášený v prohlížeči)."
+
+
+# ------------------------------------------------------------------ Fastshare
+
+def _fs_login(op, user, pw):
+    try:
+        _f, _h, page = _page(op, "https://fastshare.cz/sql.php", data={"login": user, "heslo": pw},
+                             headers={"Referer": "https://fastshare.cz/"})
+    except Exception:
+        return False
+    return any(c.name.lower() in ("fastshare", "lg", "user", "fs_user") or "login" in c.name.lower()
+               for c in op.jar) or "odhlásit" in page.lower()
+
+
+def resolve_fastshare(task, url):
+    return _scrape(task, url, "Fastshare", "fastshare", ["https://fastshare.cz/", "https://fastshare.cz/prihlaseni"],
+                   [r'["\'](https?://data\d*\.fastshare\.cz/download\.php\?[^"\'\s<>]+)',
+                    r'["\'](https?://[^"\'\s<>]*fastshare\.cz/[^"\'\s<>]*download\.php\?[^"\'\s<>]+)',
+                    r'action=["\'](https?://data\d*\.fastshare\.cz/[^"\']+)'],
+                   HINT, special=_fs_login)
+
+
+# ------------------------------------------------------------------ Datoid (API)
+
+def resolve_datoid(task, url):
+    acc = _acc(task, "datoid")
+    op = make_opener()
+    if acc.get("mode") == "password" and acc.get("user"):
+        q = urllib.parse.urlencode({"email": acc["user"], "password": acc.get("password", "")})
+        _u, _h, body = http_get(op, "https://api.datoid.cz/v1/login?" + q)
+        d = json.loads(body or b"{}")
+        if not d.get("success") or not d.get("token"):
+            raise DownloadError("Datoid: přihlášení se nepovedlo – zkontrolujte e-mail a heslo")
+        q = urllib.parse.urlencode({"token": d["token"], "url": url})
+        _u, _h, body = http_get(op, "https://api.datoid.cz/v1/get-download-link?" + q)
+        d = json.loads(body or b"{}")
+        link = d.get("download_link")
+        if not link:
+            err = d.get("error") or "nevrátil odkaz"
+            if "credit" in str(err).lower():
+                err = "na účtu není dost kreditu"
+            raise DownloadError(f"Datoid: {err}")
+        return Plan("http", url=link, opener=op)
+    return _scrape(task, url, "Datoid", "datoid", ["https://datoid.cz/prihlaseni"],
+                   [r'href=["\']([^"\']*/f/[^"\']*\?request=[^"\']*)', r'["\'](https?://[^"\'\s]*\.datoid\.cz/[^"\'\s]*download[^"\'\s]*)'],
+                   "Stahování z Datoidu vyžaduje účet s kreditem.")
+
+
+# ------------------------------------------------------------------ Hellspy, Sdílej
+
+def resolve_hellspy(task, url):
+    return _scrape(task, url, "Hellspy", "hellspy", ["https://www.hellspy.to/", "https://www.hellspy.cz/"],
+                   [r'["\'](https?://[^"\'\s<>]*/download/[^"\'\s<>]+)', r'href=["\']([^"\']*\?download=[^"\']*)',
+                    r'["\'](https?://[^"\'\s<>]*hellspy[^"\'\s<>]*/files/[^"\'\s<>]+)'],
+                   HINT)
+
+
+def resolve_sdilej(task, url):
+    return _scrape(task, url, "Sdílej", "sdilej", ["https://sdilej.cz/prihlaseni/", "https://sdilej.cz/"],
+                   [r'href=["\'](https?://[^"\']*sdilej\.cz/(?:free|premium)?/?download[^"\']*)',
+                    r'href=["\']([^"\']*/(?:free|fast)-download/[^"\']*)',
+                    r'["\'](https?://[^"\'\s<>]*\.sdilej\.cz/[^"\'\s<>]+)'],
+                   HINT)
+
+
+# ------------------------------------------------------------------ Prehraj.to
+
+def resolve_prehrajto(task, url):
+    op, logged = session(task, "prehrajto", ["https://prehraj.to/"])
+    final, _h, page = _page(op, url)
+    title = _title(page)
+    if logged:                         # premium: originální soubor
+        info = _is_file(op, final.split("?")[0] + "?do=download")
+        if info:
+            return Plan("http", url=info["url"], opener=op, filename=safe_name(info["name"]), title=title)
+    srcs = re.findall(r'src\s*:\s*["\'](https?://[^"\']+)["\'][^}]*?(?:label|res)\s*:\s*["\']?(\d{3,4})', page)
+    if not srcs:
+        srcs = [(u, "0") for u in re.findall(r'["\'](https?://[^"\'\s]+\.(?:mp4|m3u8)[^"\'\s]*)', page)]
+    if not srcs:
+        if _gone(page):
+            raise DownloadError("Prehraj.to: video neexistuje nebo bylo smazáno")
+        raise DownloadError("Prehraj.to: video nenalezeno. " + HINT)
+    best = max(srcs, key=lambda s: int(s[1] or 0))[0]
+    best = html.unescape(best)
+    name = safe_name((title or "video") + ".mp4")
+    if ".m3u8" in best:
+        return Plan("http", url=best, title=title, filename=name, hls=True)
+    return Plan("http", url=best, opener=op, filename=name, title=title)
+
+
+# ------------------------------------------------------------------ Rapidgator (API)
+
+_rg_tokens = {}
+
+
+def resolve_rapidgator(task, url):
+    m = re.search(r"/file/([0-9a-f]{20,})", url)
+    if not m:
+        raise DownloadError("Rapidgator: v odkazu chybí ID souboru")
+    acc = _acc(task, "rapidgator")
+    if not (acc.get("mode") == "password" and acc.get("user")):
+        raise DownloadError("Rapidgator stahuje zdarma jen s captchou – zadejte v Účtech Premium účet.")
+    op = make_opener()
+    api = "https://rapidgator.net/api/v2"
+    with _lock:
+        tok = _rg_tokens.get(acc["user"])
+        if not tok:
+            q = urllib.parse.urlencode({"login": acc["user"], "password": acc.get("password", "")})
+            _u, _h, body = http_get(op, f"{api}/user/login?{q}")
+            d = json.loads(body or b"{}")
+            tok = ((d.get("response") or {}).get("token"))
+            if not tok:
+                raise DownloadError(f"Rapidgator: přihlášení se nepovedlo ({d.get('details') or d.get('status')})")
+            _rg_tokens[acc["user"]] = tok
+    q = urllib.parse.urlencode({"token": tok, "file_id": m.group(1)})
+    try:
+        _u, _h, body = http_get(op, f"{api}/file/info?{q}")
+        fi = ((json.loads(body).get("response") or {}).get("file") or {})
+    except Exception:
+        fi = {}
+    _u, _h, body = http_get(op, f"{api}/file/download?{q}")
+    d = json.loads(body or b"{}")
+    link = (d.get("response") or {}).get("download_url")
+    if not link:
+        _rg_tokens.pop(acc["user"], None)
+        raise DownloadError(f"Rapidgator: {d.get('details') or 'nevrátil odkaz ke stažení'}")
+    name = fi.get("name")
+    return Plan("http", url=link, filename=safe_name(name) if name else None, title=name)
+
+
+# ------------------------------------------------------------------ 1fichier
+
+def resolve_1fichier(task, url):
+    acc = _acc(task, "1fichier")
+    key = acc.get("password") if acc.get("mode") == "password" else ""
+    op = make_opener()
+    if key:
+        req = urllib.request.Request("https://api.1fichier.com/v1/download/get_token.cgi",
+                                     data=json.dumps({"url": url}).encode(),
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                                              "User-Agent": S.UA})
+        with op.open(req, timeout=30) as r:
+            d = json.load(r)
+        if d.get("status") != "OK" or not d.get("url"):
+            raise DownloadError(f"1fichier: {d.get('message') or 'chyba API'}")
+        return Plan("http", url=d["url"])
+    final, _h, page = _page(op, url)
+    if _gone(page):
+        raise DownloadError("1fichier: soubor neexistuje nebo byl smazán")
+    title = _title(page)
+    m = re.search(r"(?:must wait|devez attendre)[^0-9]*(\d+)\s*min", page, re.I)
+    if m:
+        raise DownloadError(f"1fichier: zdarma lze stahovat znovu až za {m.group(1)} min")
+    data = dict(re.findall(r'<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"', page))
+    data.pop("pass", None)
+    _f, _h, page2 = _page(op, final, data=data or {"submit": "Download"}, headers={"Referer": final})
+    link = _find_link(page2, final, [r'href="(https?://[a-z0-9-]+\.1fichier\.com/[A-Za-z0-9]{6,}[^"]*)"[^>]*class="ok',
+                                     r'href="(https?://[a-z0-9-]+\.1fichier\.com/c\d+[^"]*)"'])
+    if not link:
+        raise DownloadError("1fichier: odkaz zdarma nenalezen – pro Premium vložte v Účtech do hesla API klíč")
+    return Plan("http", url=link, opener=op, title=title, conns=1)
+
+
+# ------------------------------------------------------------------ přehled (pro Sběrač, bez čerpání kreditu)
+
+def page_info(url, acc):
+    """Název a velikost ze stránky souboru, bez generování odkazu ke stažení."""
+    op = make_opener(acc, acc.get("cookiefile") if acc.get("mode") == "file" else None)
+    _f, _h, page = _page(op, url)
+    if _gone(page):
+        return {"status": "Nedostupné", "msg": "soubor smazán"}
+    return {"name": _title(page), "size": _size(page), "status": "Dostupné"}
+
+
+# název, domény, resolver, barva, klíč účtu
+EXTRA = [
+    ("Fastshare", ["fastshare.cz", "fastshare.live"], resolve_fastshare, "#e94e1b", "fastshare"),
+    ("Datoid", ["datoid.cz", "datoid.sk"], resolve_datoid, "#00a0e3", "datoid"),
+    ("Hellspy", ["hellspy.cz", "hellspy.sk", "hellspy.to", "hellspy.com"], resolve_hellspy, "#c0392b", "hellspy"),
+    ("Sdílej", ["sdilej.cz"], resolve_sdilej, "#27ae60", "sdilej"),
+    ("Prehraj.to", ["prehraj.to", "prehrajto.cz"], resolve_prehrajto, "#ff6a00", "prehrajto"),
+    ("Rapidgator", ["rapidgator.net", "rg.to", "rapidgator.asia"], resolve_rapidgator, "#2c7be5", "rapidgator"),
+    ("1fichier", ["1fichier.com", "alterupload.com", "cjoint.net", "desfichiers.com", "dfichiers.com",
+                  "megadl.fr", "mesfichiers.org", "piecejointe.net", "pjointe.com", "tenvoi.com", "dl4free.com"],
+     resolve_1fichier, "#f39c12", "1fichier"),
+]

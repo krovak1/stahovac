@@ -13,6 +13,22 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
 - **Cloudová úložiště s přihlášením** (rclone): Google Drive, OneDrive, Dropbox, pCloud, Mega,
   Box, WebDAV/Nextcloud, SFTP, FTP, Samba – procházení složek a stažení souborů i celých složek
 
+## Hostingy
+| Hosting | Bez účtu | S účtem |
+|---|---|---|
+| Webshare.cz | pomalu | přes API (VIP rychle) |
+| Fastshare.cz | – (captcha) | jméno a heslo nebo cookies z prohlížeče, z kreditu |
+| Datoid.cz | – | e-mail a heslo, oficiální API, z kreditu |
+| Hellspy | – | jméno a heslo nebo cookies z prohlížeče |
+| Sdílej.cz | pomalé stahování zdarma | jméno a heslo nebo cookies z prohlížeče |
+| Prehraj.to | video v nejlepší kvalitě | Premium: originální soubor |
+| Rapidgator | – (captcha) | Premium přes API |
+| 1fichier | zdarma (s čekáním) | Premium: do hesla API klíč |
+| Google Drive, Dropbox, OneDrive, pCloud, MediaFire, Mega | ano | – |
+
+Přihlášení se nastavuje v **Účty a přihlášení**. Nejspolehlivější je „Cookies z prohlížeče“ –
+stačí být na webu hostingu přihlášený ve Firefoxu nebo Chrome. Captchu (opsání kódu) Stahovač neumí.
+
 ## Funkce
 - okno stahování ve stylu qBittorrentu: panel nástrojů, filtry podle stavu a zdroje, přehledná tabulka
   (pořadí, průběh, seedy/peery, rychlosti, zbývající čas, poměr), změna pořadí tlačítky i přetažením,

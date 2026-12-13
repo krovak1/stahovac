@@ -39,7 +39,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.5.1"
+APP_VERSION = "3.6"
 
 # ------------------------------------------------------------------ cesty
 
@@ -119,8 +119,27 @@ BUILTIN = [
     ("webshare", "Webshare.cz", ["webshare.cz"], "#f39c12",
      "Bez účtu stahuje Webshare pomalu a s omezením. Přihlášení (zvlášť VIP) zrychlí "
      "stahování. Zadejte uživatelské jméno nebo e-mail a heslo z webshare.cz."),
+    ("fastshare", "Fastshare.cz", ["fastshare.cz", "fastshare.live"], "#e94e1b",
+     "Fastshare: zadejte jméno a heslo, nebo zvolte „Cookies z prohlížeče“ (stačí být na fastshare.cz "
+     "přihlášený ve Firefoxu) – to je nejspolehlivější. Stahování z kreditu."),
+    ("datoid", "Datoid.cz", ["datoid.cz", "datoid.sk"], "#00a0e3",
+     "Datoid: zadejte e-mail a heslo – stahuje se přes oficiální API z kreditu účtu."),
+    ("hellspy", "Hellspy", ["hellspy.cz", "hellspy.sk", "hellspy.to", "hellspy.com"], "#c0392b",
+     "Hellspy: zadejte jméno a heslo, nebo „Cookies z prohlížeče“ (přihlaste se na webu v prohlížeči)."),
+    ("sdilej", "Sdílej.cz", ["sdilej.cz"], "#27ae60",
+     "Sdílej.cz: zadejte jméno a heslo, nebo „Cookies z prohlížeče“."),
+    ("prehrajto", "Prehraj.to", ["prehraj.to", "prehrajto.cz"], "#ff6a00",
+     "Prehraj.to: bez účtu se stahuje video v nejlepší dostupné kvalitě. S Premium účtem "
+     "(jméno a heslo nebo cookies z prohlížeče) se stahuje originální soubor."),
+    ("rapidgator", "Rapidgator", ["rapidgator.net", "rg.to"], "#2c7be5",
+     "Rapidgator: zadejte jméno a heslo Premium účtu (stahování zdarma vyžaduje captchu)."),
+    ("1fichier", "1fichier", ["1fichier.com"], "#f39c12",
+     "1fichier: bez účtu stahuje zdarma (s čekáním mezi soubory). Pro Premium zvolte „Jméno a heslo“ "
+     "a do pole Heslo vložte API klíč z nastavení účtu 1fichier (jméno může být libovolné)."),
 ]
-SHORT = {"iprima": "iPrima", "ct": "ČT", "stvr": "STVR", "webshare": "Webshare"}
+SHORT = {"iprima": "iPrima", "ct": "ČT", "stvr": "STVR", "webshare": "Webshare", "fastshare": "Fastshare",
+         "datoid": "Datoid", "hellspy": "Hellspy", "sdilej": "Sdílej", "prehrajto": "Prehraj.to",
+         "rapidgator": "Rapidgator", "1fichier": "1fichier"}
 SHORT_TV = ("iprima", "ct", "stvr")
 METHODS = ["Automaticky", "Video (yt-dlp)", "Soubor (přímý odkaz)"]
 OTHER_KEY = "_other"
@@ -2342,8 +2361,10 @@ class MainWindow(QMainWindow):
             return
         while self.acc_lay.count():
             it = self.acc_lay.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+            wd = it.widget()
+            if wd:
+                wd.hide()                     # jinak staré řádky do smazání překrývají nové
+                wd.deleteLater()
         t = self.theme()
 
         def row(name, color, state, fn, ic="globe", note=""):
@@ -2382,7 +2403,10 @@ class MainWindow(QMainWindow):
 
         head("Televize")
         notes = {"ct": "volně dostupné", "stvr": "volně dostupné", "iprima": "vyžaduje účet",
-                 "webshare": "bez účtu pomalé stahování"}
+                 "webshare": "bez účtu pomalé stahování", "fastshare": "kredit / cookies",
+                 "datoid": "API, kredit", "hellspy": "kredit / cookies", "sdilej": "zdarma / premium",
+                 "prehrajto": "zdarma video, premium originál", "rapidgator": "premium",
+                 "1fichier": "zdarma, premium API klíč"}
         for i, (key, name, _d, color, note) in enumerate(BUILTIN):
             if key == "webshare":
                 head("Hostingy")
