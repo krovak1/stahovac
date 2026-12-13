@@ -17,11 +17,10 @@ echo "== Stahovač $VERSION =="
 
 # --- společný strom souborů ---------------------------------------------------
 ROOT="$WORK/root"
-install -Dm755 stahovac.py      "$ROOT/opt/$NAME/stahovac.py"
-install -Dm644 seznam_webu.py        "$ROOT/opt/$NAME/seznam_webu.py"
-install -Dm644 stahovani.py          "$ROOT/opt/$NAME/stahovani.py"
-install -Dm644 uloziste.py           "$ROOT/opt/$NAME/uloziste.py"
-install -Dm644 schranka.py           "$ROOT/opt/$NAME/schranka.py"
+install -Dm755 stahovac.py "$ROOT/opt/$NAME/stahovac.py"
+for f in *.py; do
+    [ "$f" = "stahovac.py" ] || install -Dm644 "$f" "$ROOT/opt/$NAME/$f"
+done
 install -Dm644 weby.json             "$ROOT/opt/$NAME/weby.json"
 install -Dm644 packaging/icon.png    "$ROOT/usr/share/icons/hicolor/256x256/apps/$NAME.png"
 install -Dm644 packaging/icon.png    "$ROOT/usr/share/pixmaps/$NAME.png"

@@ -32,6 +32,8 @@ import zipfile
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+import torrenty as T
+
 UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")
 CHUNK = 256 * 1024
 
@@ -488,6 +490,7 @@ class Task(QThread):
     status = pyqtSignal(int, str)
     log = pyqtSignal(str)
     finished_item = pyqtSignal(int, str, str)          # id, výsledek, zpráva
+    details = pyqtSignal(int, dict)                    # id, podrobnosti (torrent: peery, soubory…)
 
     def __init__(self, item, env, parent=None):
         super().__init__(parent)
@@ -532,6 +535,8 @@ class Task(QThread):
             self.status.emit(self.iid, "Stahuje")
             if plan.kind == "http":
                 self.download_http(plan)
+            elif plan.kind == "torrent":
+                self.run_torrent(plan)
             else:
                 self.run_process(plan.cmd, plan.parser)
             self.check()
@@ -715,14 +720,21 @@ class Task(QThread):
             self.log.emit(f"Torrent: {info['name']} · {human(info['size'])} · souborů {info['files']}"
                           + (" · PRIVÁTNÍ (DHT a PEX vypnuté)" if private else "") + "\n")
         # pozor: bez prohlížečového User-Agenta – privátní trackery ho odmítají
-        cmd = [a, "-d", out, "-c", "--file-allocation=none", "--summary-interval=1",
+        port, secret, gid = T.free_port(), T.new_gid() + T.new_gid(), T.new_gid()
+        cmd = [a, "-d", out, "-c", "--file-allocation=none", "--summary-interval=0",
                "--console-log-level=notice", "--download-result=hide", "--show-console-readout=false",
                "--enable-color=false", "--bt-save-metadata=false", "--follow-torrent=mem",
-               "--auto-file-renaming=false", "--bt-detach-seed-only=true", "--max-tries=5"]
+               "--auto-file-renaming=false", "--bt-detach-seed-only=true", "--max-tries=5",
+               "--enable-rpc=true", f"--rpc-listen-port={port}", f"--rpc-secret={secret}",
+               "--rpc-listen-all=false", f"--stop-with-process={os.getpid()}", f"--gid={gid}"]
+        sel = self.extra.get("select")
+        if sel:
+            cmd.append("--select-file=" + ",".join(str(i) for i in sel))
         if private:
             cmd += ["--enable-dht=false", "--enable-dht6=false", "--enable-peer-exchange=false",
                     "--bt-enable-lpd=false"]
         seed = self.opts.get("seed_private", True) if private else self.opts.get("seed_public", False)
+        self.seed_enabled = bool(seed)
         if seed:
             ratio = float(self.opts.get("seed_ratio", 1.0) or 1.0)
             minutes = int(self.opts.get("seed_minutes", 120) or 120)
@@ -735,7 +747,11 @@ class Task(QThread):
             cmd.append(f"--max-download-limit={rate}")
         cmd.append(path or src)
         self.is_torrent = True
-        return Plan("process", cmd=cmd, parser="aria2", extractable=True)
+        self.private = private
+        self.tinfo = info or {}
+        plan = Plan("torrent", cmd=cmd, parser="aria2", extractable=True)
+        plan.rpc = (port, secret, gid)
+        return plan
 
     def plan_rclone(self, path):
         rc = self.tools.get("rclone")
@@ -756,6 +772,195 @@ class Task(QThread):
         if not is_dir:
             self.saved_path = os.path.join(out, name)
         return Plan("process", cmd=cmd, parser="rclone", extractable=not is_dir)
+
+    # --- torrent přes aria2 RPC
+    def rpc(self, method, *params):
+        port, secret, _gid = self._rpc
+        body = json.dumps({"jsonrpc": "2.0", "id": "s", "method": method,
+                           "params": ["token:" + secret, *params]}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/jsonrpc", data=body,
+                                     headers={"Content-Type": "application/json"})
+        with self._rpc_opener.open(req, timeout=4) as r:
+            d = json.loads(r.read())
+        if "error" in d:
+            raise DownloadError(d["error"].get("message", "RPC chyba"))
+        return d["result"]
+
+    def run_torrent(self, plan):
+        self._rpc = plan.rpc
+        self._rpc_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        gid = plan.rpc[2]
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            self.proc = subprocess.Popen(plan.cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, **kw)
+        except FileNotFoundError:
+            raise DownloadError("aria2c nenalezen")
+
+        def reader():
+            for raw in iter(self.proc.stdout.readline, b""):
+                line = raw.decode("utf-8", "replace").strip()
+                if line and not re.match(r"^\d\d/\d\d \d\d:\d\d:\d\d \[NOTICE\] (Downloading|Seeding|CUID)", line):
+                    self.log.emit(line + "\n")
+        threading.Thread(target=reader, daemon=True).start()
+
+        keys = ["gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed",
+                "uploadSpeed", "connections", "numSeeders", "seeder", "infoHash", "numPieces",
+                "pieceLength", "bitfield", "errorCode", "errorMessage", "followedBy", "files",
+                "bittorrent", "dir"]
+        started = time.time()
+        last_scrape = 0
+        swarm = {}
+        trackers = {t: {"url": t, "status": "", "seeds": None, "peers": None, "msg": ""}
+                    for t in self.tinfo.get("trackers", [])}
+        peers = []
+        last_peers = 0
+        st = {}
+        ready = False
+        try:
+            while True:
+                if self._stop:
+                    try:
+                        self.rpc("aria2.forceShutdown")
+                    except Exception:
+                        pass
+                    raise Stopped()
+                if self.proc.poll() is not None:
+                    if st.get("status") == "complete":
+                        break
+                    raise DownloadError(st.get("errorMessage") or
+                                        f"aria2c skončil (kód {self.proc.returncode})")
+                try:
+                    st = self.rpc("aria2.tellStatus", gid, keys)
+                    ready = True
+                except DownloadError as e:
+                    if "not found" in str(e).lower() and st.get("followedBy"):
+                        gid = st["followedBy"][0]
+                        continue
+                    time.sleep(0.4)
+                    continue
+                except Exception:
+                    if not ready and time.time() - started < 15:
+                        time.sleep(0.3)
+                        continue
+                    time.sleep(0.5)
+                    continue
+                if st.get("followedBy"):            # magnet: metadata hotová → skutečný torrent
+                    gid = st["followedBy"][0]
+                    continue
+                status = st.get("status")
+                total = int(st.get("totalLength", 0) or 0)
+                done = int(st.get("completedLength", 0) or 0)
+                up = int(st.get("uploadLength", 0) or 0)
+                dls = int(st.get("downloadSpeed", 0) or 0)
+                uls = int(st.get("uploadSpeed", 0) or 0)
+                seeder = st.get("seeder") == "true"
+                bt = st.get("bittorrent") or {}
+                name = (bt.get("info") or {}).get("name")
+                if name and name != getattr(self, "_tname", None):
+                    self._tname = name
+                    self.titled.emit(self.iid, name, "")
+                for tier in bt.get("announceList") or []:
+                    for t in tier:
+                        trackers.setdefault(t, {"url": t, "status": "", "seeds": None, "peers": None, "msg": ""})
+                ih = st.get("infoHash")
+                now = time.time()
+                if ih and trackers and now - last_scrape > (60 if swarm else 8):
+                    last_scrape = now
+                    tot_s = tot_p = 0
+                    okc = 0
+                    for t in list(trackers.values())[:8]:
+                        try:
+                            r = T.scrape(t["url"], ih)
+                            t.update(status="Funguje", seeds=r["seeds"], peers=r["peers"], msg="")
+                            tot_s = max(tot_s, r["seeds"])
+                            tot_p = max(tot_p, r["peers"])
+                            okc += 1
+                        except Exception as e:
+                            t.update(status="Chyba" if "scrape" not in str(e) else "Bez scrape", msg=str(e)[:120])
+                    if okc:
+                        swarm = {"seeds": tot_s, "peers": tot_p}
+                if now - last_peers > 2 and status == "active":
+                    last_peers = now
+                    try:
+                        npieces = int(st.get("numPieces", 0) or 0)
+                        peers = [{"ip": p.get("ip"), "port": p.get("port"),
+                                  "client": T.client_name(p.get("peerId")),
+                                  "progress": (T.bitfield_count(p.get("bitfield"), npieces) / npieces * 100)
+                                  if npieces else 0,
+                                  "dl": int(p.get("downloadSpeed", 0)), "ul": int(p.get("uploadSpeed", 0)),
+                                  "seeder": p.get("seeder") == "true"}
+                                 for p in self.rpc("aria2.getPeers", gid)]
+                    except Exception:
+                        pass
+                files = [{"index": int(f["index"]), "path": f.get("path", ""), "length": int(f.get("length", 0)),
+                          "done": int(f.get("completedLength", 0)), "selected": f.get("selected") == "true"}
+                         for f in st.get("files", [])]
+                nconn = int(st.get("connections", 0) or 0)
+                nseed = int(st.get("numSeeders", 0) or 0)
+                det = {
+                    "torrent": True, "private": getattr(self, "private", False), "infohash": ih or "",
+                    "name": name or self.tinfo.get("name", ""), "total": total, "done": done, "uploaded": up,
+                    "dl": dls, "ul": uls, "ratio": (up / done) if done else 0.0,
+                    "seeds": nseed, "peers": max(0, nconn - nseed), "swarm_seeds": swarm.get("seeds"),
+                    "swarm_peers": swarm.get("peers"), "pieces": int(st.get("numPieces", 0) or 0),
+                    "piece_len": int(st.get("pieceLength", 0) or 0), "bitfield": st.get("bitfield", ""),
+                    "files": files, "peer_list": peers, "trackers": list(trackers.values()),
+                    "dir": st.get("dir", ""), "elapsed": int(now - started), "seeding": seeder,
+                    "comment": (bt.get("comment") or ""), "created": bt.get("creationDate"),
+                    "mode": bt.get("mode", ""),
+                }
+                self.details.emit(self.iid, det)
+                pct = done * 100 / total if total else 0
+                eta = ""
+                if dls > 0 and total:
+                    s = int((total - done) / dls)
+                    eta = f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+                if seeder and getattr(self, "seed_enabled", False):
+                    if not getattr(self, "seeding", False):
+                        self.seeding = True
+                        self.status.emit(self.iid, "Seeduje")
+                    if files:
+                        self.saved_path = os.path.join(st.get("dir", self.opts["outdir"]), name or "") \
+                            if bt.get("mode") == "multi" else files[0]["path"]
+                    self.emit_progress(100, human(uls) + "/s" if uls else "", f"poměr {det['ratio']:.2f}",
+                                       human(total), force=True)
+                elif seeder:
+                    self.emit_progress(100, "", "", human(total), force=True)
+                elif total == 0 or (dls == 0 and done == 0 and nconn == 0):
+                    if not getattr(self, "_peerwait", False):
+                        self._peerwait = True
+                        self.status.emit(self.iid, "Hledám peery…")
+                    self.emit_progress(pct, "", "", human(total) if total else "", force=True)
+                else:
+                    if getattr(self, "_peerwait", False):
+                        self._peerwait = False
+                        self.status.emit(self.iid, "Stahuje")
+                    self.emit_progress(pct, human(dls) + "/s" if dls else "", eta, human(total), force=True)
+                if status == "complete":
+                    if files:
+                        self.saved_path = os.path.join(st.get("dir", self.opts["outdir"]), name or "") \
+                            if bt.get("mode") == "multi" else files[0]["path"]
+                    try:
+                        self.rpc("aria2.shutdown")
+                    except Exception:
+                        pass
+                    break
+                if status == "error":
+                    msg = st.get("errorMessage") or f"chyba aria2 (kód {st.get('errorCode')})"
+                    try:
+                        self.rpc("aria2.forceShutdown")
+                    except Exception:
+                        pass
+                    raise DownloadError(msg)
+                time.sleep(1.0)
+        finally:
+            try:
+                self.proc.wait(8)
+            except Exception:
+                self.proc.kill()
 
     # --- spouštění externích programů
     def run_process(self, cmd, parser):

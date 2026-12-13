@@ -14,6 +14,12 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
   Box, WebDAV/Nextcloud, SFTP, FTP, Samba – procházení složek a stažení souborů i celých složek
 
 ## Funkce
+- okno stahování ve stylu qBittorrentu: panel nástrojů, filtry podle stavu a zdroje, přehledná tabulka
+  (pořadí, průběh, seedy/peery, rychlosti, zbývající čas, poměr), změna pořadí tlačítky i přetažením,
+  skrývání sloupců pravým tlačítkem na hlavičce
+- podrobnosti torrentu: pruh stažených kusů, trackery (stav, počty v roji), peery (klient, průběh, rychlost),
+  soubory s výběrem, co stahovat
+- vzhled v duchu aplikace Strážce – motivy Tmavý, Světlý a Mušle
 - fronta se **souběžným stahováním**, pozastavení / pokračování, obnova fronty po restartu
 - **Odkazy ze stránky** (Ctrl+G) – najde na webu odkazy na soubory, hostingy, videa a torrenty
 - **sledování schránky** – odkaz zkopírovaný v prohlížeči (Ctrl+C) se přidá sám, i když je okno na pozadí

@@ -17,7 +17,7 @@ import time
 import urllib.parse
 
 from PyQt6.QtCore import (Qt, QProcess, QProcessEnvironment, QUrl, QSize, QRectF, QPointF, QTimer,
-                          QThread, pyqtSignal, QEvent)
+                          QThread, pyqtSignal, QEvent, QModelIndex, QItemSelectionModel)
 from PyQt6.QtGui import (QAction, QActionGroup, QIcon, QPixmap, QPainter, QColor, QPalette,
                          QDesktopServices, QKeySequence, QFont, QPainterPath, QPolygonF, QPen, QBrush,
                          QLinearGradient, QFontMetrics, QCursor)
@@ -27,14 +27,17 @@ from PyQt6.QtWidgets import (
     QHeaderView, QAbstractItemView, QProgressBar, QPlainTextEdit, QSplitter, QFileDialog,
     QMessageBox, QDialog, QDialogButtonBox, QStackedWidget, QFrame, QScrollArea, QMenu,
     QSizePolicy, QStyleFactory, QSpinBox, QListWidget, QListWidgetItem, QStyledItemDelegate, QStyle,
-    QToolButton, QButtonGroup, QSystemTrayIcon, QToolTip, QDoubleSpinBox)
+    QToolButton, QButtonGroup, QSystemTrayIcon, QToolTip, QDoubleSpinBox, QTableView)
 
 import stahovani as S
+import fronta as F
 from uloziste import StorageDialog
 from schranka import ClipboardWatcher
+from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, NavButton, SettingRow,
+                    hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 
 # ------------------------------------------------------------------ cesty
 
@@ -321,213 +324,6 @@ def summary(o):
 
 
 # ------------------------------------------------------------------ vzhled
-
-THEMES = {
-    "dark": dict(bg="#0f1115", side="#13161b", panel="#171a20", card="#1a1e25", hover="#20252e",
-                 border="#272c36", text="#e8eaf0", sub="#8a92a2", accent="#5b8cff", accent2="#7a5cff",
-                 ok="#34c77b", err="#ff5d5d", warn="#f0b429", sel="#1f2a42", input="#12151a",
-                 dark=True),
-    "light": dict(bg="#f4f5f8", side="#eceef3", panel="#ffffff", card="#ffffff", hover="#f6f8fc",
-                  border="#e0e3ea", text="#151821", sub="#646b78", accent="#3a6df0", accent2="#6a4df0",
-                  ok="#1e9e5a", err="#d93636", warn="#b7791f", sel="#e6edff", input="#ffffff",
-                  dark=False),
-}
-
-
-def stylesheet(t):
-    return f"""
-    QWidget {{ background: {t['bg']}; color: {t['text']}; font-size: 10pt; }}
-    QMainWindow::separator {{ background: {t['border']}; }}
-    QFrame#sidebar {{ background: {t['side']}; border-right: 1px solid {t['border']}; }}
-    QFrame#sidebar QLabel {{ background: transparent; }}
-    QPushButton#nav {{ background: transparent; border: none; border-radius: 10px; text-align: left;
-                       padding: 9px 12px; color: {t['sub']}; font-weight: 600; }}
-    QPushButton#nav:hover {{ background: {t['hover']}; color: {t['text']}; }}
-    QPushButton#nav:checked {{ background: {t['sel']}; color: {t['accent']}; }}
-    QLabel#brand {{ font-size: 15pt; font-weight: 800; background: transparent; }}
-    QLabel#brandsub {{ color: {t['sub']}; font-size: 8.5pt; background: transparent; }}
-    QLabel#pagetitle {{ font-size: 19pt; font-weight: 800; background: transparent; }}
-    QLabel#pagesub {{ color: {t['sub']}; background: transparent; }}
-    QMenuBar {{ background: {t['panel']}; border-bottom: 1px solid {t['border']}; padding: 2px; }}
-    QMenuBar::item {{ padding: 5px 10px; border-radius: 5px; background: transparent; }}
-    QMenuBar::item:selected {{ background: {t['card']}; }}
-    QMenu {{ background: {t['panel']}; border: 1px solid {t['border']}; padding: 6px; border-radius: 10px; }}
-    QMenu::item {{ padding: 7px 26px 7px 14px; border-radius: 6px; }}
-    QMenu::item:selected {{ background: {t['sel']}; }}
-    QMenu::item:disabled {{ color: {t['sub']}; font-weight: 700; font-size: 8.5pt; }}
-    QMenu::separator {{ height: 1px; background: {t['border']}; margin: 5px 8px; }}
-    QMenu::icon {{ padding-left: 8px; }}
-    QMenu::indicator {{ width: 14px; height: 14px; margin-left: 6px; border-radius: 4px;
-                        border: 1px solid {t['border']}; background: {t['input']}; }}
-    QMenu::indicator:checked {{ background: {t['accent']}; border-color: {t['accent']}; }}
-    QFrame#card {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 14px; }}
-    QFrame#card QLabel, QFrame#card QCheckBox {{ background: transparent; }}
-    QFrame#addbar {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 16px; }}
-    QFrame#addbar QLabel {{ background: transparent; }}
-    QFrame#footer {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 14px; }}
-    QFrame#footer QLabel {{ background: transparent; }}
-    QLabel#title {{ font-size: 17pt; font-weight: 700; background: transparent; }}
-    QLabel#subtitle {{ color: {t['sub']}; background: transparent; }}
-    QLabel#section {{ color: {t['sub']}; font-size: 8.5pt; font-weight: 700; letter-spacing: 1px;
-                      background: transparent; }}
-    QLabel#hint {{ color: {t['sub']}; font-size: 9pt; background: transparent; }}
-    QLabel#badge {{ border-radius: 10px; padding: 4px 12px; font-weight: 700; color: white; }}
-    QLabel#emptytitle {{ font-size: 15pt; font-weight: 700; background: transparent; }}
-    QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
-        background: {t['input']}; border: 1px solid {t['border']}; border-radius: 9px;
-        padding: 7px 10px; selection-background-color: {t['accent']}; }}
-    QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border: 1px solid {t['accent']}; }}
-    QLineEdit#url {{ font-size: 11.5pt; padding: 10px 6px; border: none; background: transparent; }}
-    QLineEdit#search {{ border-radius: 16px; padding: 6px 12px; }}
-    QComboBox::drop-down {{ border: none; width: 22px; }}
-    QComboBox QAbstractItemView {{ background: {t['panel']}; border: 1px solid {t['border']};
-        selection-background-color: {t['sel']}; outline: 0; padding: 4px; }}
-    QComboBox#chip {{ border-radius: 15px; padding: 5px 12px; background: {t['input']}; }}
-    QComboBox:disabled, QLineEdit:disabled {{ color: {t['sub']}; }}
-    QPushButton {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 9px;
-                   padding: 8px 15px; font-weight: 600; }}
-    QPushButton:hover {{ border-color: {t['accent']}; }}
-    QPushButton:pressed {{ background: {t['sel']}; }}
-    QPushButton:disabled {{ color: {t['sub']}; border-color: {t['border']}; }}
-    QPushButton#primary {{ border: none; color: white; font-weight: 700;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {t['accent']}, stop:1 {t['accent2']}); }}
-    QPushButton#primary:hover {{ background: {t['accent']}; }}
-    QPushButton#primary:disabled {{ background: {t['border']}; color: {t['sub']}; }}
-    QPushButton#start {{ border: none; color: white; font-weight: 700; padding: 10px 20px; border-radius: 12px;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {t['accent']}, stop:1 {t['accent2']}); }}
-    QPushButton#start:hover {{ background: {t['accent']}; }}
-    QPushButton#start:disabled {{ background: {t['card']}; color: {t['sub']}; border: 1px solid {t['border']}; }}
-    QPushButton#stop {{ border: 1px solid {t['border']}; color: {t['err']}; font-weight: 700;
-                        padding: 10px 18px; border-radius: 12px; background: {t['card']}; }}
-    QPushButton#stop:hover {{ border-color: {t['err']}; }}
-    QPushButton#stop:disabled {{ color: {t['sub']}; }}
-    QPushButton#chip {{ border-radius: 15px; padding: 5px 12px; background: {t['input']}; font-weight: 500; }}
-    QPushButton#pill {{ border-radius: 15px; padding: 6px 14px; background: transparent; border: 1px solid transparent;
-                        color: {t['sub']}; }}
-    QPushButton#pill:hover {{ color: {t['text']}; background: {t['hover']}; }}
-    QPushButton#pill:checked {{ color: {t['text']}; background: {t['card']}; border: 1px solid {t['border']}; }}
-    QPushButton#flat, QToolButton#flat {{ background: transparent; border: none; padding: 6px 10px;
-                                          color: {t['sub']}; border-radius: 8px; }}
-    QPushButton#flat:hover, QToolButton#flat:hover {{ color: {t['text']}; background: {t['hover']}; }}
-    QToolButton#flat::menu-indicator {{ image: none; }}
-    QPushButton#iconbtn {{ background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 8px; }}
-    QPushButton#iconbtn:hover {{ background: {t['hover']}; border-color: {t['border']}; }}
-    QCheckBox {{ spacing: 9px; background: transparent; }}
-    QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 6px; border: 1px solid {t['border']};
-                            background: {t['input']}; }}
-    QCheckBox::indicator:checked {{ background: {t['accent']}; border-color: {t['accent']}; }}
-    QListWidget#queue {{ background: transparent; border: none; outline: 0; }}
-    QListWidget#queue::item {{ border: none; background: transparent; }}
-    QListWidget {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 12px;
-                   padding: 4px; outline: 0; }}
-    QListWidget::item {{ padding: 6px 8px; border-radius: 6px; }}
-    QListWidget::item:selected {{ background: {t['sel']}; color: {t['text']}; }}
-    QListWidget::indicator {{ width: 15px; height: 15px; border-radius: 4px;
-                              border: 1px solid {t['border']}; background: {t['input']}; }}
-    QListWidget::indicator:checked {{ background: {t['accent']}; border-color: {t['accent']}; }}
-    QTableWidget {{ background: {t['card']}; border: 1px solid {t['border']}; border-radius: 12px;
-                    gridline-color: transparent; selection-background-color: {t['sel']};
-                    selection-color: {t['text']}; alternate-background-color: {t['panel']}; }}
-    QTableWidget::item {{ padding: 4px 6px; border: none; }}
-    QHeaderView::section {{ background: {t['panel']}; color: {t['sub']}; border: none;
-                            border-bottom: 1px solid {t['border']}; padding: 7px 6px;
-                            font-weight: 700; font-size: 9pt; }}
-    QTableCornerButton::section {{ background: {t['panel']}; border: none; }}
-    QProgressBar {{ background: {t['border']}; border: none; border-radius: 3px; height: 6px;
-                    text-align: center; }}
-    QProgressBar::chunk {{ border-radius: 3px;
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {t['accent']}, stop:1 {t['accent2']}); }}
-    QPlainTextEdit#log {{ font-family: "JetBrains Mono", "Consolas", "DejaVu Sans Mono", monospace;
-                          font-size: 8.5pt; color: {t['sub']}; border-radius: 12px; }}
-    QScrollArea {{ border: none; background: transparent; }}
-    QScrollArea > QWidget > QWidget {{ background: transparent; }}
-    QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {t['border']}; border-radius: 4px; min-height: 30px; }}
-    QScrollBar::handle:vertical:hover {{ background: {t['sub']}; }}
-    QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-    QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-    QScrollBar::handle:horizontal {{ background: {t['border']}; border-radius: 4px; min-width: 30px; }}
-    QStatusBar {{ background: {t['bg']}; color: {t['sub']}; }}
-    QSplitter::handle {{ background: transparent; }}
-    QToolTip {{ background: {t['panel']}; color: {t['text']}; border: 1px solid {t['border']};
-                padding: 6px; border-radius: 6px; }}
-    QDialog {{ background: {t['bg']}; }}
-    """
-
-
-# ------------------------------------------------------------------ ikony (kreslené SVG, barví se podle motivu)
-
-ICONS = {
-    "download": '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
-    "plus": '<path d="M12 5v14M5 12h14"/>',
-    "play": '<path d="M8 5l11 7-11 7z" fill="{c}"/>',
-    "pause": '<path d="M9 5v14M15 5v14" stroke-width="2.6"/>',
-    "stop": '<rect x="6" y="6" width="12" height="12" rx="2" fill="{c}"/>',
-    "refresh": '<path d="M20 11a8 8 0 0 0-14.9-4"/><path d="M4 3v4h4"/><path d="M4 13a8 8 0 0 0 14.9 4"/>'
-               '<path d="M20 21v-4h-4"/>',
-    "folder": '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13'
-              'A2.5 2.5 0 0 1 3 16.5z"/>',
-    "x": '<path d="M6 6l12 12M18 6L6 18"/>',
-    "link": '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/>'
-            '<path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
-    "cloud": '<path d="M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 9.5a4.5 4.5 0 0 1-1 9.5z"/>',
-    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-    "sliders": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/>'
-               '<circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
-    "moon": '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
-    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4'
-           'M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-    "more": '<circle cx="5" cy="12" r="1.4" fill="{c}"/><circle cx="12" cy="12" r="1.4" fill="{c}"/>'
-            '<circle cx="19" cy="12" r="1.4" fill="{c}"/>',
-    "check": '<path d="M5 12.5l4.5 4.5L19 7"/>',
-    "alert": '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
-    "clipboard": '<rect x="6" y="4.5" width="12" height="16.5" rx="2"/><path d="M9 4.5h6v3H9z"/>',
-    "terminal": '<path d="M5 7l4 5-4 5M12 17h7"/>',
-    "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
-    "file": '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
-    "video": '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3z"/>',
-    "magnet": '<path d="M6 4v7a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4"/>',
-    "search": '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
-    "key": '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>',
-    "list": '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.2"/>',
-    "box": '<path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/>',
-    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
-}
-_icon_cache = {}
-
-
-def icon_pixmap(name, color, size=18, width=1.9):
-    """Vykreslí ikonu do QPixmap (s cache). Bez QtSvg vrací prázdný obrázek."""
-    key = (name, color, size, width)
-    if key in _icon_cache:
-        return _icon_cache[key]
-    dpr = QApplication.instance().devicePixelRatio() if QApplication.instance() else 1.0
-    pm = QPixmap(int(size * dpr), int(size * dpr))
-    pm.fill(Qt.GlobalColor.transparent)
-    try:
-        from PyQt6.QtSvg import QSvgRenderer
-        body = ICONS.get(name, ICONS["info"]).replace("{c}", color)
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
-               f'stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
-        r = QSvgRenderer(svg.encode())
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r.render(p)
-        p.end()
-    except Exception:
-        pass
-    pm.setDevicePixelRatio(dpr)
-    _icon_cache[key] = pm
-    return pm
-
-
-def icon(name, color, size=18, disabled=None):
-    ic = QIcon(icon_pixmap(name, color, size))
-    if disabled:
-        ic.addPixmap(icon_pixmap(name, disabled, size), QIcon.Mode.Disabled)
-    return ic
-
 
 def app_icon(size=256):
     pm = QPixmap(size, size)
@@ -1061,24 +857,6 @@ def parse_speed(s):
 ACTIVE = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Seeduje")
 
 
-INDETERMINATE = ("Zjišťuji…", "Zpracovává", "Rozbaluje", "Hledám peery…")
-
-
-def kind_icon(url, it, classify_label):
-    if url.startswith("rclone:"):
-        return "cloud"
-    if url.startswith("magnet:") or url.lower().split("?")[0].endswith(".torrent") or \
-            "orrent" in (it.get("kind") or ""):
-        return "magnet"
-    if S.find_hoster(url):
-        return "box"
-    if it.get("kind") == "Video":
-        return "video"
-    if it.get("kind") in ("Soubor",) or classify_label == "Soubor":
-        return "file"
-    return "video" if classify_label not in ("Soubor",) else "file"
-
-
 class SpeedGraph(QWidget):
     """Malý graf celkové rychlosti za poslední minutu."""
 
@@ -1120,255 +898,11 @@ class SpeedGraph(QWidget):
         p.drawPath(line)
 
 
-class QueueDelegate(QStyledItemDelegate):
-    """Vykreslí položku fronty jako kartu s ikonou, průběhem a tlačítky."""
-    H = 80
-
-    def __init__(self, main):
-        super().__init__(main)
-        self.main = main
-
-    def sizeHint(self, opt, idx):
-        return QSize(100, self.H)
-
-    def geometry(self, rect):
-        r = QRectF(rect).adjusted(2, 4, -8, -4)
-        tile = QRectF(r.left() + 14, r.center().y() - 21, 42, 42)
-        btns = []
-        x = r.right() - 14
-        for _i in range(3):
-            btns.append(QRectF(x - 32, r.center().y() - 16, 32, 32))
-            x -= 38
-        return r, tile, btns
-
-    def actions(self, it):
-        st = it["status"]
-        if st == "Seeduje":
-            prim = ("pause", "stop", "Ukončit sdílení (seedování)")
-        elif st in ACTIVE or st == "Čeká":
-            prim = ("pause", "pause", "Pozastavit")
-        elif st in ("Chyba", "Hotovo"):
-            prim = ("retry", "refresh", "Stáhnout znovu")
-        else:
-            prim = ("play", "play", "Pokračovat")
-        return [("remove", "x", "Odebrat"), ("folder", "folder", "Otevřít složku"), prim]
-
-    def status_text(self, it):
-        st = it["status"]
-        if st == "Stahuje":
-            return "Stahuje"
-        return st
-
-    def paint(self, p, opt, idx):
-        it = self.main.by_id.get(idx.data(Qt.ItemDataRole.UserRole))
-        if not it:
-            return
-        t = self.main.theme()
-        p.save()
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r, tile, btns = self.geometry(opt.rect)
-        hover = bool(opt.state & QStyle.StateFlag.State_MouseOver)
-        sel = bool(opt.state & QStyle.StateFlag.State_Selected)
-        st = it["status"]
-
-        card_path = QPainterPath()
-        card_path.addRoundedRect(r, 14, 14)
-        p.fillPath(card_path, QColor(t["sel"] if sel else (t["hover"] if hover else t["card"])))
-        p.setPen(QPen(QColor(t["accent"] if sel else t["border"]), 1))
-        p.drawPath(card_path)
-
-        label, color = self.main.classify(it["url"])
-        if "orrent" in (it.get("kind") or ""):
-            label, color = ("Privátní" if it["kind"].startswith("Priv") else "Torrent"), "#a259ff"
-        tp = QPainterPath()
-        tp.addRoundedRect(tile, 12, 12)
-        tc = QColor(color)
-        tc.setAlpha(55 if t["dark"] else 38)
-        p.fillPath(tp, tc)
-        glyph = "check" if st == "Hotovo" else ("alert" if st == "Chyba" else
-                                               kind_icon(it["url"], it, label))
-        gcol = t["ok"] if st == "Hotovo" else (t["err"] if st == "Chyba" else color)
-        if glyph not in ("check", "alert") and t["dark"]:
-            gcol = QColor(color).lighter(135).name()
-        pm = icon_pixmap(glyph, gcol, 22, 2.0)
-        p.drawPixmap(QPointF(tile.center().x() - 11, tile.center().y() - 11), pm)
-
-        show_btns = hover or sel
-        right = (btns[2].left() - 14) if show_btns else (r.right() - 86)
-        tx = tile.right() + 14
-        tw = max(40.0, right - tx)
-
-        f = QFont(opt.font)
-        f.setPointSizeF(f.pointSizeF() + 0.6)
-        f.setWeight(QFont.Weight.DemiBold)
-        fm = QFontMetrics(f)
-        p.setFont(f)
-        p.setPen(QColor(t["text"]))
-        title = it["title"] or urllib.parse.unquote(it["url"])
-        top = r.top() + 13
-        p.drawText(QRectF(tx, top, tw, fm.height()), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                   fm.elidedText(title, Qt.TextElideMode.ElideMiddle, int(tw)))
-
-        f2 = QFont(opt.font)
-        f2.setPointSizeF(max(7.5, f2.pointSizeF() - 0.6))
-        fm2 = QFontMetrics(f2)
-        p.setFont(f2)
-        y2 = top + fm.height() + 5
-        hh = fm2.height() + 4
-        x = tx
-        pw = fm2.horizontalAdvance(label) + 14
-        pill = QRectF(x, y2, pw, hh)
-        pp = QPainterPath()
-        pp.addRoundedRect(pill, hh / 2, hh / 2)
-        pc = QColor(color)
-        pc.setAlpha(60 if t["dark"] else 36)
-        p.fillPath(pp, pc)
-        p.setPen(QColor(color).lighter(150) if t["dark"] else QColor(color).darker(125))
-        p.drawText(pill, int(Qt.AlignmentFlag.AlignCenter), label)
-        x += pw + 9
-        stt = self.status_text(it)
-        p.setPen(QColor(self.main.status_color(st)))
-        sw = fm2.horizontalAdvance(stt)
-        p.drawText(QRectF(x, y2, sw + 2, hh), int(Qt.AlignmentFlag.AlignVCenter), stt)
-        x += sw + 9
-        parts = []
-        if it.get("size"):
-            parts.append(it["size"])
-        if st == "Stahuje" and it.get("speed"):
-            parts.append(it["speed"])
-        if st == "Stahuje" and it.get("eta"):
-            e = it["eta"]
-            parts.append(("zbývá " + e) if not e.startswith("spojení") else e)
-        if st == "Seeduje":
-            if it.get("speed"):
-                parts.append("↑ " + it["speed"])
-            if it.get("eta"):
-                parts.append(it["eta"])
-        if st == "Hledám peery…" and it.get("eta"):
-            parts.append(it["eta"])
-        if st == "Chyba" and it.get("msg"):
-            parts.append(it["msg"])
-        if parts and right - x > 30:
-            p.setPen(QColor(t["sub"]))
-            p.drawText(QRectF(x, y2, right - x, hh), int(Qt.AlignmentFlag.AlignVCenter),
-                       fm2.elidedText("·  " + "  ·  ".join(parts), Qt.TextElideMode.ElideRight, int(right - x)))
-
-        bar = QRectF(tx, r.bottom() - 15, tw, 5)
-        track = QPainterPath()
-        track.addRoundedRect(bar, 2.5, 2.5)
-        p.fillPath(track, QColor(t["border"]))
-        frac = max(0.0, min(1.0, it["pct"] / 100.0))
-        if st == "Hotovo":
-            frac = 1.0
-        if st in INDETERMINATE and frac <= 0.001 or st in ("Zpracovává",):
-            phase = (time.monotonic() * 0.7) % 1.0
-            seg = QRectF(bar.left() + (bar.width() * 1.25) * phase - bar.width() * 0.25, bar.top(),
-                         bar.width() * 0.25, bar.height()).intersected(bar)
-            if seg.width() > 0:
-                sp = QPainterPath()
-                sp.addRoundedRect(seg, 2.5, 2.5)
-                p.fillPath(sp, QColor(t["accent"]))
-        elif frac > 0:
-            fill = QRectF(bar.left(), bar.top(), max(5.0, bar.width() * frac), bar.height())
-            fp = QPainterPath()
-            fp.addRoundedRect(fill, 2.5, 2.5)
-            if st == "Hotovo":
-                p.fillPath(fp, QColor(t["ok"]))
-            elif st == "Chyba":
-                p.fillPath(fp, QColor(t["err"]))
-            elif st in ("Pozastaveno", "Zastaveno"):
-                p.fillPath(fp, QColor(t["warn"]))
-            else:
-                g = QLinearGradient(fill.topLeft(), fill.topRight())
-                g.setColorAt(0, QColor(t["accent"]))
-                g.setColorAt(1, QColor(t["accent2"]))
-                p.fillPath(fp, QBrush(g))
-
-        if show_btns:
-            mouse = self.main.queue.viewport().mapFromGlobal(QCursor.pos())
-            for (name, ic, _tip), br in zip(self.actions(it), btns):
-                bp = QPainterPath()
-                bp.addRoundedRect(br, 10, 10)
-                over = br.contains(QPointF(mouse))
-                p.fillPath(bp, QColor(t["input"] if not over else t["border"]))
-                p.setPen(QPen(QColor(t["border"]), 1))
-                p.drawPath(bp)
-                col = t["err"] if (name == "remove" and over) else (t["accent"] if over else t["text"])
-                p.drawPixmap(QPointF(br.center().x() - 8, br.center().y() - 8), icon_pixmap(ic, col, 16, 2.0))
-        else:
-            fbig = QFont(opt.font)
-            fbig.setPointSizeF(fbig.pointSizeF() + 2)
-            fbig.setWeight(QFont.Weight.Bold)
-            p.setFont(fbig)
-            if st == "Hotovo":
-                txt, col = "✓", t["ok"]
-            elif st == "Čeká":
-                txt, col = "—", t["sub"]
-            elif st in INDETERMINATE and frac <= 0.001:
-                txt, col = "…", t["accent"]
-            else:
-                txt, col = f"{it['pct']:.0f} %", self.main.status_color(st) if st != "Stahuje" else t["text"]
-            p.setPen(QColor(col))
-            p.drawText(QRectF(r.right() - 84, r.top(), 70, r.height()),
-                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), txt)
-        p.restore()
-
-    def editorEvent(self, event, model, opt, idx):
-        et = event.type()
-        if et in (QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick) \
-                and event.button() == Qt.MouseButton.LeftButton:
-            it = self.main.by_id.get(idx.data(Qt.ItemDataRole.UserRole))
-            if it:
-                _r, _t, btns = self.geometry(opt.rect)
-                for (name, _ic, _tip), br in zip(self.actions(it), btns):
-                    if br.contains(event.position()):
-                        if et == QEvent.Type.MouseButtonRelease:
-                            QTimer.singleShot(0, lambda n=name, i=it["id"]: self.main.item_action(i, n))
-                        return True
-        return False
-
-    def helpEvent(self, event, view, opt, idx):
-        it = self.main.by_id.get(idx.data(Qt.ItemDataRole.UserRole))
-        if it and event.type() == QEvent.Type.ToolTip:
-            _r, _t, btns = self.geometry(opt.rect)
-            for (_n, _ic, tip), br in zip(self.actions(it), btns):
-                if br.contains(QPointF(event.pos())):
-                    QToolTip.showText(event.globalPos(), tip, view)
-                    return True
-            QToolTip.showText(event.globalPos(), self.main.tooltip(it), view)
-            return True
-        return super().helpEvent(event, view, opt, idx)
-
-
-class QueueList(QListWidget):
-    files_dropped = pyqtSignal(str)
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("queue")
-        self.setMouseTracking(True)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.setUniformItemSizes(True)
-        self.setSpacing(0)
-        self.viewport().setMouseTracking(True)
-
-    def mouseMoveEvent(self, e):
-        super().mouseMoveEvent(e)
-        self.viewport().update()
-
-    def leaveEvent(self, e):
-        super().leaveEvent(e)
-        self.viewport().update()
-
-
 class MainWindow(QMainWindow):
-    FILTERS = [("Vše", None), ("Aktivní", ACTIVE), ("Čeká", ("Čeká",)),
-               ("Pozastavené", ("Pozastaveno", "Zastaveno")), ("Hotové", ("Hotovo",)), ("Chyby", ("Chyba",))]
-
     def __init__(self):
         super().__init__()
         self.cfg = load_config()
+        self.lists = (METHODS, MODES, QUALITIES)
         self.items = []
         self.by_id = {}
         self.next_id = 1
@@ -1376,9 +910,8 @@ class MainWindow(QMainWindow):
         self.pausing = set()
         self.running = False
         self.ok = self.err = 0
-        self.clip_last = ""
         self.ignore_clip = False
-        self.filter_idx = 0
+        self.total_dl = self.total_ul = 0
         self.detect_tools()
         sites, _v = load_sites()
         doms = {d for s in sites for d in s["domains"]}
@@ -1387,8 +920,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
-        self.resize(1280, 840)
-        self.setMinimumSize(1000, 640)
+        self.resize(1400, 860)
+        self.setMinimumSize(1080, 660)
         self.setAcceptDrops(True)
 
         self.save_timer = QTimer(self)
@@ -1396,11 +929,9 @@ class MainWindow(QMainWindow):
         self.save_timer.timeout.connect(self.save_queue)
         self.ui_timer = QTimer(self)
         self.ui_timer.timeout.connect(self.update_summary)
-        self.ui_timer.start(700)
-        self.anim_timer = QTimer(self)
-        self.anim_timer.timeout.connect(self.animate)
-        self.anim_timer.start(50)
+        self.ui_timer.start(1000)
 
+        self.logwin = F.LogWindow(self)
         self.build_actions()
         self.build_ui()
         self.build_tray()
@@ -1412,15 +943,1118 @@ class MainWindow(QMainWindow):
         self.clipw.info.connect(self.log)
         if self.cfg.get("watch_clipboard"):
             self.clipw.start()
-        self.statusBar().hide()
         if not self.tools.get("ytdlp"):
             self.log("⚠ yt-dlp nebyl nalezen – videa nepůjde stahovat (Nastavení → Nástroje).\n")
         if not find_ffmpeg():
             self.log("⚠ ffmpeg nebyl nalezen – sloučení videa se zvukem nebude fungovat.\n")
         if not self.tools.get("aria2c"):
-            self.log("ℹ aria2c není nainstalovaný – soubory se stahují vestavěným stahovačem.\n")
+            self.log("ℹ aria2c není nainstalovaný – soubory se stahují vestavěným stahovačem, torrenty nepůjdou.\n")
 
-    # ================================================================ nástroje
+    # ================================================================ akce, menu
+    def build_actions(self):
+        def act(text, fn, key=None, ic=None, col="muted"):
+            a = QAction(text, self)
+            if key:
+                a.setShortcut(QKeySequence(key))
+            a.triggered.connect(fn)
+            self.addAction(a)
+            a._icon = (ic, col)
+            return a
+        self.a = {
+            "url": act("Otevřít URL…", self.open_url, "Ctrl+N", "link", "accent"),
+            "torrent": act("Otevřít torrent soubor…", self.open_torrent, "Ctrl+T", "plusc", "accent"),
+            "paste": act("Vložit odkazy ze schránky", self.add_from_clipboard, "Ctrl+Shift+V", "clipboard"),
+            "grab": act("Odkazy ze stránky…", self.link_grabber, "Ctrl+G", "globe"),
+            "storage": act("Moje úložiště…", self.storage, "Ctrl+U", "cloud"),
+            "folder": act("Otevřít složku se staženými", self.open_dir, "Ctrl+O", "folder"),
+            "start": act("Spustit", self.start_selected, "Ctrl+S", "play", "ok"),
+            "stop": act("Zastavit", self.pause_selected, "Ctrl+P", "stop", "warn"),
+            "startall": act("Spustit vše", self.start_queue, "F5", "play", "ok"),
+            "stopall": act("Zastavit vše", self.stop_queue, "Shift+F5", "stop", "warn"),
+            "remove": act("Odebrat", self.remove_selected, "Del", "x", "danger"),
+            "top": act("Začátek fronty", lambda: self.move_edge(True), "Ctrl+Home", "top", "info"),
+            "up": act("Přesunout výše", lambda: self.move(-1), "Ctrl+Up", "chevup", "info"),
+            "down": act("Přesunout níže", lambda: self.move(1), "Ctrl+Down", "chevdown", "info"),
+            "bottom": act("Konec fronty", lambda: self.move_edge(False), "Ctrl+End", "bottom", "info"),
+            "cleardone": act("Smazat dokončené", self.clear_done, None, "check"),
+            "clearall": act("Vyprázdnit frontu", self.clear_all, None, "trash"),
+            "log": act("Výpis stahování…", self.open_log, "Ctrl+L", "log"),
+            "sites": act("Podporované weby…", self.show_sites, None, "globe"),
+            "ytupd": act("Aktualizovat yt-dlp", self.update_ytdlp, None, "refresh"),
+            "about": act("O programu", self.about, None, "info"),
+            "quit": act("Ukončit", self.quit_app, "Ctrl+Q", "power"),
+            "find": act("Hledat ve frontě", lambda: (self.go(0), self.e_search.setFocus()), "Ctrl+F", "search"),
+        }
+        self.act_clip = QAction("Automaticky přidávat odkazy ze schránky do fronty", self)
+        self.act_clip.setCheckable(True)
+        self.act_clip.setChecked(self.cfg.get("watch_clipboard", True))
+        self.act_clip.toggled.connect(self.toggle_clip)
+        self.addAction(self.act_clip)
+        self.act_auto = QAction("Automaticky spouštět stahování po přidání", self)
+        self.act_auto.setCheckable(True)
+        self.act_auto.setChecked(self.cfg.get("auto_start", False))
+        self.act_auto.toggled.connect(self.toggle_auto)
+        self.addAction(self.act_auto)
+
+    def build_more_menu(self):
+        m = self.more_menu
+        m.clear()
+        t = self.theme()
+
+        def add(key):
+            a = self.a[key]
+            ic, col = a._icon
+            if ic:
+                a.setIcon(icon(ic, t[col], 16))
+            m.addAction(a)
+        for key in ("url", "torrent", "paste", "grab", "storage", "folder"):
+            add(key)
+        m.addSeparator()
+        sec = m.addAction("AUTOMATICKY")
+        sec.setEnabled(False)
+        m.addAction(self.act_clip)
+        m.addAction(self.act_auto)
+        m.addSeparator()
+        for key in ("startall", "stopall", "cleardone", "clearall"):
+            add(key)
+        m.addSeparator()
+        lm = m.addMenu(icon("key", t["muted"], 16), "Přihlášení")
+        self.m_login = lm
+        self.rebuild_login_menu()
+        add("log")
+        m.addSeparator()
+        for key in ("sites", "ytupd", "about", None, "quit"):
+            if key is None:
+                m.addSeparator()
+            else:
+                add(key)
+
+    def toggle_auto(self, on):
+        self.cfg["auto_start"] = on
+        if hasattr(self, "ch_auto") and self.ch_auto.isChecked() != on:
+            self.ch_auto.blockSignals(True)
+            self.ch_auto.setChecked(on)
+            self.ch_auto.blockSignals(False)
+        save_config(self.cfg)
+        self.toast("Stahování se spustí hned po přidání" if on else "Po přidání se stahování nespouští")
+
+    def open_log(self):
+        self.logwin.show()
+        self.logwin.raise_()
+        self.logwin.activateWindow()
+
+    def log(self, text):
+        self.logwin.append(text)
+
+    # ================================================================ kostra
+    def build_ui(self):
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        h.addWidget(self.build_sidebar())
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.build_queue_page())
+        self.pages.addWidget(self.build_accounts_page())
+        self.pages.addWidget(self.build_settings_page())
+        h.addWidget(self.pages, 1)
+
+    def build_sidebar(self):
+        side = QFrame()
+        side.setObjectName("Sidebar")
+        side.setFixedWidth(232)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(14, 20, 14, 16)
+        v.setSpacing(2)
+        brand = QHBoxLayout()
+        lg = QLabel()
+        lg.setPixmap(app_icon().pixmap(42, 42))
+        brand.addWidget(lg)
+        bt = QVBoxLayout()
+        bt.setSpacing(0)
+        n = QLabel(APP_NAME)
+        n.setObjectName("brand")
+        s = QLabel("univerzální stahovač")
+        s.setObjectName("brandsub")
+        bt.addWidget(n)
+        bt.addWidget(s)
+        brand.addLayout(bt, 1)
+        v.addLayout(brand)
+        v.addSpacing(18)
+        self.nav = []
+        for i, (text, ic) in enumerate((("Stahování", "download"), ("Účty a přihlášení", "key"),
+                                        ("Nastavení", "settings"))):
+            b = NavButton(text, ic, self.theme)
+            b.clicked.connect(lambda _c, i=i: self.go(i))
+            self.nav.append(b)
+            v.addWidget(b)
+        self.nav[0].setChecked(True)
+        v.addSpacing(14)
+        sec = QLabel("NÁSTROJE")
+        sec.setObjectName("section")
+        sec.setContentsMargins(16, 0, 0, 4)
+        v.addWidget(sec)
+        self.tool_btns = []
+        for text, ic, fn in (("Odkazy ze stránky", "globe", self.link_grabber),
+                             ("Moje úložiště", "cloud", self.storage),
+                             ("Výpis stahování", "log", self.open_log)):
+            b = NavButton(text, ic, self.theme, checkable=False)
+            b.clicked.connect(fn)
+            self.tool_btns.append(b)
+            v.addWidget(b)
+        v.addStretch()
+        self.side_status = QLabel("")
+        self.side_status.setObjectName("brandsub")
+        self.side_status.setWordWrap(True)
+        self.side_status.setContentsMargins(6, 0, 0, 8)
+        v.addWidget(self.side_status)
+        row = QHBoxLayout()
+        self.btn_theme = QPushButton()
+        self.btn_theme.setObjectName("iconbtn")
+        self.btn_theme.setToolTip("Přepnout motiv (Tmavý / Světlý / Mušle)")
+        self.btn_theme.clicked.connect(self.cycle_theme)
+        row.addWidget(self.btn_theme)
+        self.more_menu = QMenu(self)
+        self.more_menu.aboutToShow.connect(self.build_more_menu)
+        self.btn_more = QToolButton()
+        self.btn_more.setObjectName("flat")
+        self.btn_more.setToolTip("Menu")
+        self.btn_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_more.setMenu(self.more_menu)
+        self.btn_more.setIconSize(QSize(20, 20))
+        row.addWidget(self.btn_more)
+        row.addStretch()
+        ver = QLabel(f"v{APP_VERSION}")
+        ver.setObjectName("brandsub")
+        row.addWidget(ver)
+        v.addLayout(row)
+        return side
+
+    def cycle_theme(self):
+        order = THEME_ORDER
+        i = order.index(self.cfg.get("theme", "dark")) if self.cfg.get("theme") in order else 0
+        self.set_theme(order[(i + 1) % len(order)])
+
+    # ================================================================ stránka Stahování
+    def build_queue_page(self):
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(18, 16, 18, 14)
+        v.setSpacing(10)
+
+        # panel nástrojů (jako qBittorrent)
+        tb = QFrame()
+        tb.setObjectName("toolbar")
+        tl = QHBoxLayout(tb)
+        tl.setContentsMargins(8, 6, 8, 6)
+        tl.setSpacing(2)
+        self.tool_actions = []
+
+        def tool(key, text=None):
+            a = self.a[key]
+            b = QPushButton(text or a.text().rstrip("…"))
+            b.setObjectName("tool")
+            b.setToolTip(a.text() + (f"  ({a.shortcut().toString()})" if not a.shortcut().isEmpty() else ""))
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(a.trigger)
+            b._key = key
+            self.tool_actions.append(b)
+            tl.addWidget(b)
+            return b
+        tool("torrent", "Otevřít")
+        tool("url", "Otevřít URL")
+        tool("remove")
+        tl.addWidget(vline())
+        tool("start")
+        tool("stop")
+        tl.addWidget(vline())
+        tool("top")
+        tool("up", "Výše")
+        tool("down", "Níže")
+        tool("bottom")
+        tl.addStretch()
+        self.e_search = QLineEdit()
+        self.e_search.setObjectName("search")
+        self.e_search.setPlaceholderText("Filtrovat názvy…")
+        self.e_search.setClearButtonEnabled(True)
+        self.e_search.setFixedWidth(230)
+        self.e_search.textChanged.connect(lambda _t: self.apply_filter())
+        tl.addWidget(self.e_search)
+        self.btn_menu2 = QToolButton()
+        self.btn_menu2.setObjectName("flat")
+        self.btn_menu2.setToolTip("Menu")
+        self.btn_menu2.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_menu2.setMenu(self.more_menu)
+        self.btn_menu2.setIconSize(QSize(20, 20))
+        tl.addWidget(self.btn_menu2)
+        v.addWidget(tb)
+
+        # filtry | tabulka + podrobnosti
+        body = QSplitter(Qt.Orientation.Horizontal)
+        body.setChildrenCollapsible(False)
+        self.filters = F.FilterPanel(self)
+        self.filters.changed.connect(self.apply_filter)
+        body.addWidget(self.filters)
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.setChildrenCollapsible(False)
+        self.right_split = right
+
+        self.qstack = QStackedWidget()
+        self.model = F.QueueModel(self)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setItemDelegateForColumn(F.QueueModel.C_PROG, F.ProgressDelegate(self))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setIconSize(QSize(16, 16))
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setDragEnabled(True)
+        self.table.setAcceptDrops(True)
+        self.table.setDropIndicatorShown(True)
+        self.table.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.table.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.table.setDragDropOverwriteMode(False)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self.table_menu)
+        self.table.doubleClicked.connect(self.on_double)
+        hh = self.table.horizontalHeader()
+        hh.setSectionsMovable(True)
+        hh.setHighlightSections(False)
+        hh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        hh.customContextMenuRequested.connect(self.header_menu)
+        hh.setStretchLastSection(False)
+        for i, (_n, w) in enumerate(F.QueueModel.COLS):
+            self.table.setColumnWidth(i, w)
+        hh.setMinimumSectionSize(36)
+        hidden = self.cfg.get("hidden_cols", [F.QueueModel.C_UL, F.QueueModel.C_ADDED, F.QueueModel.C_DIR])
+        for c in hidden:
+            self.table.setColumnHidden(c, True)
+        widths = self.cfg.get("col_widths") or {}
+        for c, w in widths.items():
+            try:
+                self.table.setColumnWidth(int(c), int(w))
+            except ValueError:
+                pass
+        self.table.selectionModel().selectionChanged.connect(lambda *_: self.on_selection())
+        self.qstack.addWidget(self.table)
+        self.qstack.addWidget(self.build_empty())
+        right.addWidget(self.qstack)
+
+        self.details = F.DetailsPanel(self)
+        self.details.files_changed.connect(self.apply_file_selection)
+        det_wrap = QFrame()
+        det_wrap.setObjectName("panel")
+        dl = QVBoxLayout(det_wrap)
+        dl.setContentsMargins(12, 6, 12, 10)
+        dl.addWidget(self.details)
+        right.addWidget(det_wrap)
+        right.setStretchFactor(0, 3)
+        right.setStretchFactor(1, 2)
+        right.setSizes(self.cfg.get("split_v") or [480, 250])
+        body.addWidget(right)
+        body.setStretchFactor(1, 1)
+        v.addWidget(body, 1)
+
+        # stavový řádek
+        sb = QFrame()
+        sb.setObjectName("statusbar")
+        sl = QHBoxLayout(sb)
+        sl.setContentsMargins(14, 6, 10, 6)
+        sl.setSpacing(16)
+        self.lbl_info = QLabel("")
+        self.lbl_info.setObjectName("hint")
+        sl.addWidget(self.lbl_info, 1)
+        self.lbl_clip = QLabel("")
+        self.lbl_clip.setObjectName("hint")
+        sl.addWidget(self.lbl_clip)
+        self.graph = SpeedGraph(self)
+        self.graph.setFixedSize(180, 30)
+        sl.addWidget(self.graph)
+        self.lbl_dl = QLabel("")
+        self.lbl_dl.setObjectName("stat")
+        self.lbl_ul = QLabel("")
+        self.lbl_ul.setObjectName("stat")
+        self.ic_dl, self.ic_ul = QLabel(), QLabel()
+        for ic, lb in ((self.ic_dl, self.lbl_dl), (self.ic_ul, self.lbl_ul)):
+            sl.addWidget(ic)
+            sl.addWidget(lb)
+        v.addWidget(sb)
+        return page
+
+    def build_empty(self):
+        w = QFrame()
+        w.setObjectName("panel")
+        v = QVBoxLayout(w)
+        v.addStretch()
+        self.empty_icon = QLabel()
+        self.empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(self.empty_icon)
+        t = QLabel("Zatím nic ke stažení")
+        t.setObjectName("emptytitle")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(t)
+        s = QLabel("Zkopírujte odkaz v prohlížeči (Ctrl+C) – Stahovač ho převezme sám.\n"
+                   "Nebo použijte Otevřít URL, přetáhněte odkaz či .torrent do okna.")
+        s.setObjectName("hint")
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(s)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.empty_btns = []
+        for text, ic, fn, prim in (("Otevřít URL", "link", self.open_url, True),
+                                   ("Odkazy ze stránky", "globe", self.link_grabber, False),
+                                   ("Moje úložiště", "cloud", self.storage, False)):
+            b = QPushButton("  " + text)
+            b._icon = ic
+            if prim:
+                b.setObjectName("primary")
+            b.clicked.connect(fn)
+            self.empty_btns.append(b)
+            row.addWidget(b)
+        row.addStretch()
+        v.addSpacing(10)
+        v.addLayout(row)
+        v.addStretch()
+        return w
+
+    def header_menu(self, pos):
+        m = QMenu(self)
+        for i, (name, _w) in enumerate(F.QueueModel.COLS):
+            if i == F.QueueModel.C_NAME:
+                continue
+            a = m.addAction(name)
+            a.setCheckable(True)
+            a.setChecked(not self.table.isColumnHidden(i))
+            a.toggled.connect(lambda on, i=i: (self.table.setColumnHidden(i, not on), self.save_layout()))
+        m.exec(self.table.horizontalHeader().mapToGlobal(pos))
+
+    def save_layout(self):
+        if not hasattr(self, "table"):
+            return
+        self.cfg["hidden_cols"] = [i for i in range(len(F.QueueModel.COLS)) if self.table.isColumnHidden(i)]
+        self.cfg["col_widths"] = {str(i): self.table.columnWidth(i) for i in range(len(F.QueueModel.COLS))
+                                  if not self.table.isColumnHidden(i)}
+        self.cfg["split_v"] = self.right_split.sizes()
+
+    # ================================================================ stránka Nastavení
+    def build_settings_page(self):
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(26, 22, 26, 18)
+        outer.setSpacing(14)
+        col, _s = self.page_header(outer, "Nastavení", "Volby se použijí pro nově přidané položky.")
+        outer.addLayout(col)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        wrap = QWidget()
+        cols = QHBoxLayout(wrap)
+        cols.setContentsMargins(0, 0, 6, 0)
+        cols.setSpacing(16)
+        left, right = QVBoxLayout(), QVBoxLayout()
+        left.setSpacing(14)
+        right.setSpacing(14)
+        cols.addLayout(left, 1)
+        cols.addLayout(right, 1)
+        scroll.setWidget(wrap)
+        outer.addWidget(scroll, 1)
+        self.setting_rows = []
+
+        def group(lay, title):
+            c = card()
+            g = QVBoxLayout(c)
+            g.setContentsMargins(18, 14, 18, 10)
+            g.setSpacing(0)
+            t = QLabel(title)
+            t.setStyleSheet("font-weight: 700; font-size: 15px; background: transparent;")
+            g.addWidget(t)
+            g.addSpacing(4)
+            lay.addWidget(c)
+            return g
+
+        def row(g, title, desc, ctrl, ic, first=False):
+            if not first:
+                g.addWidget(hline())
+            r = SettingRow(title, desc, ctrl, ic, self.theme)
+            self.setting_rows.append(r)
+            g.addWidget(r)
+            return r
+
+        def tg(on=False):
+            return Toggle(on, theme=self.theme)
+
+        def combo(items, w=190):
+            cb = QComboBox()
+            cb.addItems(items)
+            cb.setMinimumWidth(w)
+            return cb
+
+        # --- Obecné
+        g = group(left, "Obecné")
+        self.e_outdir = QLineEdit()
+        self.e_outdir.setMinimumWidth(240)
+        dirw = QWidget()
+        dh = QHBoxLayout(dirw)
+        dh.setContentsMargins(0, 0, 0, 0)
+        dh.addWidget(self.e_outdir)
+        b = QPushButton("…")
+        b.setFixedWidth(40)
+        b.setStyleSheet("padding: 6px 0;")
+        b.clicked.connect(self.pick_dir)
+        dh.addWidget(b)
+        row(g, "Složka pro stahování", "", dirw, "folder", True)
+        self.sp_parallel = QSpinBox()
+        self.sp_parallel.setRange(1, 10)
+        self.sp_parallel.setMinimumWidth(90)
+        self.sp_parallel.valueChanged.connect(lambda v: (self.cfg.__setitem__("parallel", v), self.pump()))
+        row(g, "Souběžná stahování", "Kolik položek se stahuje najednou (seedování se nepočítá).",
+            self.sp_parallel, "layers")
+        self.e_rate = QLineEdit()
+        self.e_rate.setPlaceholderText("bez omezení, např. 5M")
+        self.e_rate.setFixedWidth(170)
+        row(g, "Limit rychlosti", "Pro každé stahování zvlášť.", self.e_rate, "bolt")
+        self.ch_clip = tg(self.cfg.get("watch_clipboard", True))
+        self.ch_clip.toggled.connect(self.act_clip.setChecked)
+        row(g, "Automaticky přidávat ze schránky", "Odkaz zkopírovaný v prohlížeči (Ctrl+C) se přidá do fronty "
+            "sám, i když je okno na pozadí.", self.ch_clip, "clipboard")
+        self.ch_clipsup = tg(self.cfg.get("clip_supported", True))
+        self.ch_clipsup.toggled.connect(lambda v: (self.cfg.__setitem__("clip_supported", v), save_config(self.cfg)))
+        row(g, "Jen stažitelné odkazy", "Běžné webové stránky ze schránky přeskočit.", self.ch_clipsup, "check")
+        self.ch_auto = tg(self.cfg.get("auto_start", False))
+        self.ch_auto.toggled.connect(self.act_auto.setChecked)
+        row(g, "Automaticky spouštět stahování", "Po přidání do fronty se stahování hned rozběhne.",
+            self.ch_auto, "play")
+        self.ch_notify = tg(self.cfg.get("notify", True))
+        self.ch_notify.toggled.connect(lambda v: self.cfg.__setitem__("notify", v))
+        row(g, "Oznámení", "Upozornit po dokončení stahování.", self.ch_notify, "info")
+
+        # --- Soubory
+        g = group(left, "Soubory a hostingy")
+        self.cb_method = combo(METHODS)
+        row(g, "Způsob stahování", "Automaticky pozná video, soubor, hosting i torrent.", self.cb_method, "wrench", True)
+        self.ch_aria = tg()
+        self.r_aria = row(g, "Rychlé stahování (aria2c)", "Více spojení na soubor, navazování, torrenty.",
+                          self.ch_aria, "bolt")
+        self.sp_conn = QSpinBox()
+        self.sp_conn.setRange(1, 16)
+        self.sp_conn.setMinimumWidth(90)
+        row(g, "Spojení na jeden soubor", "", self.sp_conn, "link")
+        self.ch_extract = tg()
+        row(g, "Rozbalit archivy", "ZIP, RAR, 7z a tar po stažení rozbalit do složky.", self.ch_extract, "box")
+        self.ch_extdel = tg()
+        row(g, "Smazat archiv po rozbalení", "", self.ch_extdel, "trash")
+        self.ch_extract.toggled.connect(self.ch_extdel.setEnabled)
+        if not self.tools.get("aria2c"):
+            self.ch_aria.setEnabled(False)
+            self.r_aria.desc.setText("aria2c není nainstalovaný – sudo dnf install aria2")
+            self.sp_conn.setEnabled(False)
+
+        # --- Vzhled
+        g = group(left, "Vzhled")
+        self.cb_theme = combo([THEMES[k]["label"] for k in THEME_ORDER], 160)
+        self.cb_theme.currentIndexChanged.connect(lambda i: self.set_theme(THEME_ORDER[i]))
+        row(g, "Motiv", "Tmavý, Světlý, nebo perleťová Mušle.", self.cb_theme, "palette", True)
+        left.addStretch()
+
+        # --- Video
+        g = group(right, "Video a zvuk (yt-dlp)")
+        self.cb_mode = combo(MODES)
+        row(g, "Režim", "", self.cb_mode, "video", True)
+        self.cb_quality = combo(QUALITIES)
+        row(g, "Kvalita", "Nejvyšší povolené rozlišení.", self.cb_quality, "sliders")
+        self.cb_cont = combo(CONTAINERS, 120)
+        row(g, "Kontejner", "", self.cb_cont, "box")
+        self.cb_audio = combo(AUDIOS, 230)
+        row(g, "Zvuková stopa", "", self.cb_audio, "globe")
+        self.ch_subs = tg()
+        row(g, "CZ/SK titulky", "Stáhnout a vložit do videa.", self.ch_subs, "list")
+        self.ch_thumb = tg()
+        row(g, "Náhledový obrázek", "", self.ch_thumb, "file")
+        self.ch_meta = tg()
+        row(g, "Metadata", "Název, popis a další údaje vložit do souboru.", self.ch_meta, "info")
+        self.ch_pl = tg()
+        row(g, "Celé playlisty a seriály", "Pokud odkaz vede na seznam videí, stáhnout všechny díly.",
+            self.ch_pl, "layers")
+        self.e_template = QLineEdit()
+        self.e_template.setFixedWidth(230)
+        row(g, "Název souboru", "Šablona yt-dlp, např. %(series)s/%(title)s.%(ext)s", self.e_template, "file")
+        self.e_extra = QLineEdit()
+        self.e_extra.setFixedWidth(230)
+        self.e_extra.setPlaceholderText("další parametry yt-dlp")
+        row(g, "Parametry yt-dlp", "", self.e_extra, "terminal")
+        self.cb_mode.currentTextChanged.connect(self.update_mode)
+
+        # --- Torrenty
+        g = group(right, "Torrenty")
+        self.ch_seed_priv = tg()
+        row(g, "Seedovat privátní torrenty", "Privátní trackery vyžadují sdílení – bez něj hrozí "
+            "za „hit & run“ zablokování účtu.", self.ch_seed_priv, "up", True)
+        self.ch_seed_pub = tg()
+        row(g, "Seedovat i veřejné torrenty", "", self.ch_seed_pub, "up")
+        self.sp_ratio = QDoubleSpinBox()
+        self.sp_ratio.setRange(0.1, 20.0)
+        self.sp_ratio.setSingleStep(0.1)
+        self.sp_ratio.setDecimals(1)
+        self.sp_ratio.setMinimumWidth(90)
+        row(g, "Seedovat do poměru", "Kolikrát odeslat velikost torrentu.", self.sp_ratio, "refresh")
+        self.sp_seedmin = QSpinBox()
+        self.sp_seedmin.setRange(1, 10080)
+        self.sp_seedmin.setSuffix(" min")
+        self.sp_seedmin.setMinimumWidth(110)
+        row(g, "Seedovat nejdéle", "", self.sp_seedmin, "clock")
+
+        # --- Nástroje
+        g = group(right, "Nástroje")
+        self.tool_labels = {}
+        first = True
+        for name, key, desc, _hint in self.TOOL_ROWS:
+            st = QLabel("")
+            st.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.tool_labels[key] = st
+            row(g, name, desc, st, "wrench", first)
+            first = False
+        rowb = QHBoxLayout()
+        b = QPushButton("Zkontrolovat znovu")
+        b.clicked.connect(lambda: (self.detect_tools(), self.refresh_tools()))
+        rowb.addWidget(b)
+        b = QPushButton("Aktualizovat yt-dlp")
+        b.clicked.connect(self.update_ytdlp)
+        rowb.addWidget(b)
+        rowb.addStretch()
+        g.addSpacing(6)
+        g.addLayout(rowb)
+        g.addSpacing(6)
+        right.addStretch()
+        return page
+
+    # ================================================================ volby
+    def load_opts(self):
+        o = self.cfg["opts"]
+        self.cb_method.setCurrentText(o["method"])
+        self.cb_mode.setCurrentText(o["mode"])
+        self.cb_quality.setCurrentText(o["quality"])
+        self.cb_cont.setCurrentText(o["container"])
+        self.cb_audio.setCurrentText(o["audio"])
+        for w, k, d in ((self.ch_subs, "subs", True), (self.ch_thumb, "thumb", False), (self.ch_meta, "meta", True),
+                        (self.ch_pl, "playlist", True), (self.ch_extract, "extract", False),
+                        (self.ch_extdel, "extract_delete", False), (self.ch_seed_priv, "seed_private", True),
+                        (self.ch_seed_pub, "seed_public", False)):
+            w.blockSignals(True)
+            w.setChecked(bool(o.get(k, d)))
+            w.blockSignals(False)
+        self.ch_aria.blockSignals(True)
+        self.ch_aria.setChecked(o["aria2"] and bool(self.tools.get("aria2c")))
+        self.ch_aria.blockSignals(False)
+        self.e_outdir.setText(o["outdir"])
+        self.e_template.setText(o["template"])
+        self.e_rate.setText(o["rate"])
+        self.e_extra.setText(o["extra"])
+        self.sp_conn.setValue(int(o["connections"]))
+        self.ch_extdel.setEnabled(o["extract"])
+        self.sp_ratio.setValue(float(o.get("seed_ratio", 1.0)))
+        self.sp_seedmin.setValue(int(o.get("seed_minutes", 120)))
+        self.sp_parallel.setValue(int(self.cfg.get("parallel", 3)))
+        self.cb_theme.blockSignals(True)
+        th = self.cfg.get("theme", "dark")
+        self.cb_theme.setCurrentIndex(THEME_ORDER.index(th) if th in THEME_ORDER else 0)
+        self.cb_theme.blockSignals(False)
+        self.update_mode()
+
+    def current_opts(self):
+        return {
+            "outdir": self.e_outdir.text().strip() or default_outdir(),
+            "template": self.e_template.text().strip() or DEFAULT_OPTS["template"],
+            "method": self.cb_method.currentText(),
+            "mode": self.cb_mode.currentText(), "quality": self.cb_quality.currentText(),
+            "audio": self.cb_audio.currentText(), "container": self.cb_cont.currentText(),
+            "subs": self.ch_subs.isChecked(), "thumb": self.ch_thumb.isChecked(),
+            "meta": self.ch_meta.isChecked(), "playlist": self.ch_pl.isChecked(),
+            "rate": self.e_rate.text(), "extra": self.e_extra.text(),
+            "aria2": self.ch_aria.isChecked() or (not self.tools.get("aria2c") and self.cfg["opts"]["aria2"]),
+            "connections": self.sp_conn.value(), "extract": self.ch_extract.isChecked(),
+            "extract_delete": self.ch_extdel.isChecked(),
+            "seed_private": self.ch_seed_priv.isChecked(), "seed_public": self.ch_seed_pub.isChecked(),
+            "seed_ratio": self.sp_ratio.value(), "seed_minutes": self.sp_seedmin.value(),
+        }
+
+    # ================================================================ motiv
+    def apply_theme(self):
+        app = QApplication.instance()
+        t = self.theme()
+        pal = QPalette()
+        for role, key in ((QPalette.ColorRole.Window, "bg"), (QPalette.ColorRole.Base, "surface"),
+                          (QPalette.ColorRole.Text, "text"), (QPalette.ColorRole.WindowText, "text"),
+                          (QPalette.ColorRole.Button, "surface2"), (QPalette.ColorRole.ButtonText, "text"),
+                          (QPalette.ColorRole.Highlight, "sel"), (QPalette.ColorRole.ToolTipBase, "surface2"),
+                          (QPalette.ColorRole.ToolTipText, "text"), (QPalette.ColorRole.AlternateBase, "rowalt"),
+                          (QPalette.ColorRole.PlaceholderText, "muted"), (QPalette.ColorRole.HighlightedText, "text")):
+            pal.setColor(role, QColor(t[key]))
+        app.setPalette(pal)
+        app.setStyleSheet(stylesheet(t))
+        for b in self.nav + self.tool_btns:
+            b.restyle()
+        for b in self.tool_actions:
+            ic, col = self.a[b._key]._icon
+            b.setIcon(icon(ic, t[col], 18, t["border"]))
+        for b in self.empty_btns + self.acc_btns:
+            b.setIcon(icon(b._icon, "white" if b.objectName() == "primary" else t["text"], 16))
+        self.btn_theme.setIcon(icon({"dark": "sun", "light": "palette", "mussel": "moon"}.get(t["name"], "sun"),
+                                    t["muted"], 18))
+        self.btn_more.setIcon(icon("menu", t["muted"], 20))
+        self.btn_menu2.setIcon(icon("menu", t["muted"], 20))
+        self.ic_dl.setPixmap(icon_pixmap("down", t["ok"], 16, 2.2))
+        self.ic_ul.setPixmap(icon_pixmap("up", t["info"], 16, 2.2))
+        self.empty_icon.setPixmap(icon_pixmap("download", t["border"], 84, 1.3))
+        for r in self.setting_rows:
+            r.recolor(t)
+        self.filters.recolor()
+        self.refresh_accounts()
+        self.refresh_tools()
+        self.refresh_table()
+        self.graph.update()
+        if hasattr(self, "clipw"):
+            self.update_clip_label()
+
+    def set_theme(self, th):
+        self.cfg["theme"] = th
+        self.cb_theme.blockSignals(True)
+        self.cb_theme.setCurrentIndex(THEME_ORDER.index(th) if th in THEME_ORDER else 0)
+        self.cb_theme.blockSignals(False)
+        self.apply_theme()
+        save_config(self.cfg)
+
+    def update_clip_label(self):
+        t = self.theme()
+        on = self.cfg.get("watch_clipboard")
+        self.lbl_clip.setText(("📋 schránka: " + (self.clipw.method or "zapnuto")) if on else "📋 schránka vypnuta")
+        self.lbl_clip.setStyleSheet(f"color: {t['ok'] if on else t['muted']};")
+
+    # ================================================================ zdroje
+    def source_kind(self, it):
+        url = it["url"]
+        if url.startswith("rclone:"):
+            return "cloud"
+        if url.startswith("magnet:") or url.lower().split("?")[0].endswith(".torrent") or \
+                "orrent" in (it.get("kind") or "") or (it.get("det") or {}).get("torrent"):
+            return "torrent"
+        if S.find_hoster(url):
+            return "hoster"
+        if it.get("kind") == "Soubor":
+            return "file"
+        if it.get("kind") == "Video":
+            return "video"
+        label, _c = self.classify(url)
+        return "file" if label == "Soubor" else "video"
+
+    def source_label(self, it):
+        if "orrent" in (it.get("kind") or "") or (it.get("det") or {}).get("torrent"):
+            priv = (it.get("det") or {}).get("private") or (it.get("kind") or "").startswith("Priv")
+            return ("Torrent · privátní" if priv else "Torrent"), "#a259ff"
+        return self.classify(it["url"])
+
+    # ================================================================ přidávání
+    def add_urls(self, text, extras=None, quiet=False, overrides=None, start=None):
+        urls = self.tokens(text) if isinstance(text, str) else list(text)
+        if not urls:
+            if not quiet:
+                self.toast("Nebyl nalezen žádný platný odkaz")
+            return 0
+        opts = self.current_opts()
+        if overrides:
+            opts.update({k: v for k, v in overrides.items() if v})
+        known = {it["url"] for it in self.items if it["status"] not in ("Hotovo", "Chyba")}
+        n = 0
+        for u in urls:
+            if u in known:
+                continue
+            known.add(u)
+            title = ""
+            if u.startswith("rclone:"):
+                title = u[7:]
+            elif os.path.isfile(u):
+                title = os.path.basename(u)
+            self.items.append({"id": self.next_id, "url": u, "title": title, "kind": "", "added": time.time(),
+                               "status": "Čeká", "pct": 0.0, "speed": "", "eta": "", "size": "",
+                               "msg": "", "opts": dict(opts), "extra": (extras or {}).get(u, {})})
+            self.next_id += 1
+            n += 1
+        self.refresh_table()
+        self.toast(f"Přidáno do fronty: {n}" if n else "Odkaz už ve frontě je")
+        self.save_all()
+        if n and self.pages.currentIndex() != 0:
+            self.go(0)
+        auto = self.cfg.get("auto_start") if start is None else start
+        if n and (auto or self.running):
+            self.start_queue() if not self.running else self.pump()
+        return n
+
+    def open_url(self):
+        clip = QApplication.clipboard().text()
+        pre = "\n".join(self.tokens(clip)) if clip else ""
+        d = F.AddUrlDialog(self, pre)
+        if d.exec():
+            self.add_urls(d.edit.toPlainText(), overrides=d.overrides(), start=d.tg_start.isChecked())
+
+    def link_grabber(self):
+        d = LinkGrabberDialog(self, "")
+        if d.exec() and d.chosen:
+            self.add_urls(d.chosen)
+
+    # ================================================================ tabulka fronty
+    def visible_ids(self):
+        q = self.e_search.text().strip().lower() if hasattr(self, "e_search") else ""
+        return [it["id"] for it in self.items if self.filters.match(it) and
+                (not q or q in (it["title"] + " " + it["url"]).lower())]
+
+    def refresh_table(self):
+        if not hasattr(self, "model"):
+            return
+        sel = set(self.selected_ids())
+        self.by_id = {it["id"]: it for it in self.items}
+        self.model.set_rows(self.visible_ids())
+        self.restore_selection(sel)
+        self.update_count()
+
+    def restore_selection(self, ids):
+        sm = self.table.selectionModel()
+        sm.blockSignals(True)
+        sm.clearSelection()
+        for iid in ids:
+            r = self.model.row_of(iid)
+            if r >= 0:
+                sm.select(self.model.index(r, 0), QItemSelectionModel.SelectionFlag.Select |
+                          QItemSelectionModel.SelectionFlag.Rows)
+        sm.blockSignals(False)
+        self.on_selection()
+
+    def apply_filter(self):
+        self.refresh_table()
+
+    def update_count(self):
+        self.filters.update_counts(self.items)
+        act = sum(1 for i in self.items if i["status"] in F.ACTIVE)
+        err = sum(1 for i in self.items if i["status"] == "Chyba")
+        self.nav[0].set_badge(act if act else err, "accent" if act else "danger")
+        self.qstack.setCurrentIndex(0 if self.items else 1)
+
+    def update_row(self, iid):
+        it = self.by_id.get(iid)
+        if it is None:
+            return
+        in_view = self.model.row_of(iid) >= 0
+        if in_view != (self.filters.match(it)):
+            self.refresh_table()
+            return
+        self.model.refresh_row(iid)
+        if iid == self.details.iid:
+            self.details.set_item(iid)
+
+    def queue_pos(self, iid):
+        for i, it in enumerate(self.items):
+            if it["id"] == iid:
+                return i + 1
+        return 0
+
+    def selected_ids(self):
+        if not hasattr(self, "table"):
+            return []
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
+        return [self.model.rows[r] for r in rows if r < len(self.model.rows)]
+
+    def sel_items(self):
+        ids = set(self.selected_ids())
+        return [it for it in self.items if it["id"] in ids]
+
+    def on_selection(self):
+        ids = self.selected_ids()
+        self.details.set_item(ids[0] if ids else None)
+
+    def on_double(self, idx):
+        it = self.model.item(idx.row())
+        if it and it.get("path") and os.path.exists(it["path"]):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(it["path"]))
+        else:
+            self.open_dir()
+
+    def move(self, d):
+        sel = set(self.selected_ids())
+        if not sel:
+            return
+        rng = range(len(self.items) - 1, -1, -1) if d > 0 else range(len(self.items))
+        for i in rng:
+            j = i + d
+            if self.items[i]["id"] in sel and 0 <= j < len(self.items) and self.items[j]["id"] not in sel:
+                self.items[i], self.items[j] = self.items[j], self.items[i]
+        self.refresh_table()
+        self.schedule_save()
+
+    def move_edge(self, top):
+        sel = set(self.selected_ids())
+        if not sel:
+            return
+        moved = [it for it in self.items if it["id"] in sel]
+        rest = [it for it in self.items if it["id"] not in sel]
+        self.items = moved + rest if top else rest + moved
+        self.refresh_table()
+        self.schedule_save()
+
+    def move_ids_before(self, ids, target):
+        ids = [i for i in ids if i != target]
+        moved = [it for it in self.items if it["id"] in ids]
+        rest = [it for it in self.items if it["id"] not in ids]
+        if target is None:
+            self.items = rest + moved
+        else:
+            pos = next((k for k, it in enumerate(rest) if it["id"] == target), len(rest))
+            self.items = rest[:pos] + moved + rest[pos:]
+        QTimer.singleShot(0, lambda: (self.refresh_table(), self.restore_selection(set(ids))))
+        self.schedule_save()
+
+    def remove_selected(self):
+        if self.pages.currentIndex() != 0 or self.e_search.hasFocus():
+            return
+        sel = set(self.selected_ids())
+        for iid in sel:
+            if iid in self.tasks:
+                self.pausing.add(iid)
+                self.tasks[iid].stop()
+        self.items = [it for it in self.items if it["id"] not in sel]
+        self.refresh_table()
+        self.save_all()
+
+    def start_selected(self):
+        items = self.sel_items()
+        if not items:
+            return self.start_queue()
+        n = 0
+        for it in items:
+            if it["status"] in ("Chyba", "Zastaveno", "Pozastaveno", "Čeká"):
+                if it["status"] == "Chyba":
+                    it["pct"] = 0.0
+                it.update(status="Čeká", speed="", eta="", msg="")
+                n += 1
+        # vybrané dát na začátek fronty, aby se spustily hned
+        ids = {it["id"] for it in items}
+        self.items = [it for it in self.items if it["id"] in ids] + [it for it in self.items if it["id"] not in ids]
+        self.refresh_table()
+        if n:
+            self.start_queue() if not self.running else self.pump()
+
+    def apply_file_selection(self, iid, sel):
+        it = self.by_id.get(iid)
+        if not it:
+            return
+        it.setdefault("extra", {})["select"] = sel
+        self.toast("Výběr souborů uložen – torrent pokračuje s novým výběrem")
+        if iid in self.tasks:
+            self._restart_after = iid
+            self.pausing.add(iid)
+            self.tasks[iid].stop()
+        self.schedule_save()
+
+    def table_menu(self, pos):
+        idx = self.table.indexAt(pos)
+        if idx.isValid() and not self.table.selectionModel().isRowSelected(idx.row(), QModelIndex()):
+            self.table.selectRow(idx.row())
+        items = self.sel_items()
+        if not items:
+            return
+        t = self.theme()
+        m = QMenu(self)
+
+        def add(text, fn, ic=None, col="muted"):
+            return m.addAction(icon(ic, t[col], 16), text, fn) if ic else m.addAction(text, fn)
+        add("Spustit", self.start_selected, "play", "ok")
+        add("Zastavit", self.pause_selected, "stop", "warn")
+        add("Stáhnout znovu od začátku", self.requeue, "refresh")
+        m.addSeparator()
+        add("Začátek fronty", lambda: self.move_edge(True), "top", "info")
+        add("Přesunout výše", lambda: self.move(-1), "chevup", "info")
+        add("Přesunout níže", lambda: self.move(1), "chevdown", "info")
+        add("Konec fronty", lambda: self.move_edge(False), "bottom", "info")
+        m.addSeparator()
+        add("Otevřít složku", lambda: self.item_action(items[0]["id"], "folder"), "folder")
+        if len(items) == 1 and items[0].get("path") and os.path.exists(items[0]["path"]):
+            add("Otevřít soubor", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(items[0]["path"])), "file")
+        add("Kopírovat odkaz", self.copy_link, "clipboard")
+        det = items[0].get("det") or {}
+        if det.get("infohash"):
+            add("Kopírovat info hash", lambda: QApplication.clipboard().setText(det["infohash"]), "key")
+            add("Vybrat soubory…", lambda: self.details.setCurrentIndex(3), "list")
+        if len(items) == 1 and items[0]["url"].startswith("http"):
+            add("Otevřít v prohlížeči", self.open_link, "globe")
+            add("Odkazy z této stránky…", lambda: self.grab_from(items[0]["url"]), "link")
+        m.addSeparator()
+        add("Odebrat", lambda: [self.item_action(i["id"], "remove") for i in items], "x", "danger")
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    # ================================================================ správce stahování
+    def start_queue(self):
+        if not any(it["status"] == "Čeká" for it in self.items):
+            for it in self.items:
+                if it["status"] in ("Pozastaveno", "Zastaveno"):
+                    it.update(status="Čeká")
+            self.refresh_table()
+        if not any(it["status"] == "Čeká" for it in self.items):
+            if not self.tasks:
+                self.toast("Ve frontě nic nečeká")
+            return
+        self.detect_tools()
+        for it in self.items:
+            if it["status"] == "Čeká" and self.account_for(it["url"]).get("key") == "iprima" \
+                    and self.account_for(it["url"]).get("mode") == "none":
+                if QMessageBox.question(self, "iPrima", "Ve frontě je video z iPrima, ale přihlášení je "
+                                        "vypnuté.\nBez účtu stahování nejspíš selže. Pokračovat?") != \
+                        QMessageBox.StandardButton.Yes:
+                    return
+                break
+        self.save_all()
+        if not self.running:
+            self.running = True
+            self.ok = self.err = 0
+        self.pump()
+
+    def start_item(self, it):
+        it.update(status="Zjišťuji…", speed="", eta="", msg="")
+        t = S.Task(it, self.env(), self)
+        t.progress.connect(self.on_progress)
+        t.titled.connect(self.on_titled)
+        t.status.connect(self.on_status)
+        t.log.connect(self.log)
+        t.details.connect(self.on_details)
+        t.finished_item.connect(self.on_done_wrap)
+        t.finished.connect(t.deleteLater)
+        self.tasks[it["id"]] = t
+        self.update_row(it["id"])
+        self.update_count()
+        t.start()
+
+    def on_details(self, iid, det):
+        it = self.by_id.get(iid)
+        if it is None:
+            return
+        it["det"] = det
+        if det.get("total"):
+            it["size"] = S.human(det["total"])
+        self.update_row(iid)
+
+    def on_done_wrap(self, iid, res, msg):
+        it = self.by_id.get(iid)
+        if it and res == "Hotovo":
+            it["done_at"] = time.time()
+        self.on_done(iid, res, msg)
+        if getattr(self, "_restart_after", None) == iid:
+            self._restart_after = None
+            it = self.by_id.get(iid)
+            if it:
+                it["status"] = "Čeká"
+                self.update_row(iid)
+                self.start_queue() if not self.running else self.pump()
+
+    def finish(self):
+        was = self.running
+        self.running = False
+        msg = f"Hotovo {self.ok}" + (f" · chyby {self.err}" if self.err else "")
+        self.lbl_info.setText(msg)
+        self.side_status.setText("")
+        self.save_all()
+        if was and (self.ok or self.err):
+            QApplication.alert(self)
+            self.notify("Stahování dokončeno", msg)
+
+    def update_summary(self, force=False):
+        act = [it for it in self.items if it["id"] in self.tasks]
+        dl = ul = 0.0
+        for it in act:
+            det = it.get("det") or {}
+            if det.get("torrent"):
+                dl += det.get("dl", 0)
+                ul += det.get("ul", 0)
+            elif it["status"] == "Stahuje":
+                dl += F.speed_val(it.get("speed", ""))
+        self.graph.push(dl)
+        self.lbl_dl.setText(f"{S.human(dl)}/s")
+        self.lbl_ul.setText(f"{S.human(ul)}/s")
+        if act:
+            self.model.refresh_all()
+            if self.details.iid is not None:
+                self.details.set_item(self.details.iid)
+            waiting = sum(it["status"] == "Čeká" for it in self.items)
+            self.side_status.setText(f"↓ {S.human(dl)}/s · ↑ {S.human(ul)}/s\naktivní {len(act)} · ve frontě {waiting}")
+            if not getattr(self, "_toast_until", 0) > time.time():
+                self.lbl_info.setText(f"Běží {len(act)} · ve frontě {waiting} · hotovo {self.ok}"
+                                      + (f" · chyby {self.err}" if self.err else ""))
+            if self.tray:
+                self.tray.setToolTip(f"{APP_NAME} – ↓ {S.human(dl)}/s ↑ {S.human(ul)}/s")
+        if hasattr(self, "clipw"):
+            self.update_clip_label()
+
+    # ================================================================ ukládání fronty
+    def save_queue(self):
+        data = []
+        for it in self.items[-2000:]:
+            d = {k: it.get(k) for k in ("id", "url", "title", "kind", "status", "pct", "size", "added",
+                                        "done_at", "msg", "opts", "extra", "path")}
+            if d["status"] in F.ACTIVE:
+                d["status"] = "Čeká"
+            data.append(d)
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            with open(QUEUE_PATH, "w", encoding="utf-8") as f:
+                json.dump({"next_id": self.next_id, "items": data}, f, ensure_ascii=False)
+        except Exception:
+            pass
+        self.save_layout()
+        save_config(self.cfg)
+
+    def load_queue(self):
+        try:
+            with open(QUEUE_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            self.refresh_table()
+            return
+        for d in data.get("items", []):
+            o = dict(DEFAULT_OPTS)
+            o.update(d.get("opts") or {})
+            self.items.append({"id": d.get("id", self.next_id), "url": d["url"], "title": d.get("title", ""),
+                               "kind": d.get("kind", ""), "status": d.get("status", "Čeká"),
+                               "pct": float(d.get("pct") or 0), "speed": "", "eta": "", "added": d.get("added"),
+                               "done_at": d.get("done_at"), "size": d.get("size") or "", "msg": d.get("msg") or "",
+                               "opts": o, "extra": d.get("extra") or {}, "path": d.get("path")})
+        self.next_id = max([data.get("next_id", 1)] + [i["id"] + 1 for i in self.items])
+        self.refresh_table()
+        waiting = sum(i["status"] == "Čeká" for i in self.items)
+        if waiting:
+            self.lbl_info.setText(f"Obnovena fronta – ve frontě {waiting} položek (F5 = spustit vše)")
+
+    def update_ytdlp(self):
+        exe = bundled("yt-dlp") or shutil.which("yt-dlp")
+        if exe and (FROZEN or bundled("yt-dlp") or not exe.startswith(os.path.dirname(sys.executable))):
+            cmd = [exe, "-U"]
+        else:
+            cmd = [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"]
+            if os.name != "nt" and sys.prefix == sys.base_prefix:
+                cmd.insert(4, "--user")
+        self.open_log()
+        self.log(f"\n━━━ Aktualizace yt-dlp\n$ {' '.join(cmd)}\n")
+        p = QProcess(self)
+        p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        p.readyReadStandardOutput.connect(
+            lambda: self.log(bytes(p.readAllStandardOutput()).decode("utf-8", "replace")))
+        p.finished.connect(lambda c, _s: self.log("✔ Hotovo\n" if c == 0 else
+                                                  f"✖ Skončilo s kódem {c} (zkuste "
+                                                  "pip install --user --break-system-packages -U yt-dlp)\n"))
+        self.upd = p
+        p.start(cmd[0], cmd[1:])
+
     def detect_tools(self):
         def find(*names):
             for n in names:
@@ -1445,77 +2079,6 @@ class MainWindow(QMainWindow):
                  ("megatools", "megadl", "stahování z Mega", "dnf install megatools")]
 
     # ================================================================ akce a zkratky
-    def build_actions(self):
-        def act(text, fn, key=None, ic=None):
-            a = QAction(text, self)
-            if key:
-                a.setShortcut(QKeySequence(key))
-            a.triggered.connect(fn)
-            self.addAction(a)
-            a._icon = ic
-            return a
-        self.a = {
-            "paste": act("Vložit odkazy ze schránky", self.add_from_clipboard, "Ctrl+Shift+V", "clipboard"),
-            "grab": act("Odkazy ze stránky…", self.link_grabber, "Ctrl+G", "link"),
-            "storage": act("Moje úložiště…", self.storage, "Ctrl+U", "cloud"),
-            "torrent": act("Otevřít torrent soubor…", self.open_torrent, None, "magnet"),
-            "folder": act("Otevřít složku se staženými", self.open_dir, "Ctrl+O", "folder"),
-            "start": act("Spustit frontu", self.start_queue, "F5", "play"),
-            "stop": act("Zastavit vše", self.stop_queue, "Esc", "stop"),
-            "pause": act("Pozastavit vybrané", self.pause_selected, "Ctrl+P", "pause"),
-            "resume": act("Pokračovat / znovu vybrané", self.requeue, "Ctrl+R", "refresh"),
-            "up": act("Posunout nahoru", lambda: self.move(-1), "Ctrl+Up"),
-            "down": act("Posunout dolů", lambda: self.move(1), "Ctrl+Down"),
-            "remove": act("Odebrat vybrané", self.remove_selected, "Del", "x"),
-            "cleardone": act("Smazat dokončené", self.clear_done, None, "check"),
-            "clearall": act("Vyprázdnit frontu", self.clear_all),
-            "sites": act("Podporované weby…", self.show_sites, None, "globe"),
-            "ytupd": act("Aktualizovat yt-dlp", self.update_ytdlp, None, "refresh"),
-            "about": act("O programu", self.about, None, "info"),
-            "quit": act("Konec", self.quit_app, "Ctrl+Q"),
-            "find": act("Hledat ve frontě", lambda: (self.go(0), self.e_search.setFocus()), "Ctrl+F", "search"),
-        }
-        self.act_log = QAction("Výpis stahování", self)
-        self.act_log.setCheckable(True)
-        self.act_log.setShortcut(QKeySequence("Ctrl+L"))
-        self.act_log.setChecked(self.cfg.get("show_log", False))
-        self.act_log.toggled.connect(self.toggle_log)
-        self.addAction(self.act_log)
-        self.act_clip = QAction("Sledovat schránku", self)
-        self.act_clip.setCheckable(True)
-        self.act_clip.setChecked(self.cfg.get("watch_clipboard", True))
-        self.act_clip.toggled.connect(self.toggle_clip)
-        self.addAction(self.act_clip)
-
-    def build_more_menu(self):
-        m = self.more_menu
-        m.clear()
-        t = self.theme()
-        for key in ("paste", "grab", "storage", "torrent", "folder", None, "start", "stop", "pause", "resume",
-                    None, "cleardone", "clearall", None):
-            if key is None:
-                m.addSeparator()
-                continue
-            a = self.a[key]
-            if a._icon:
-                a.setIcon(icon(a._icon, t["sub"], 16))
-            m.addAction(a)
-        lm = m.addMenu(icon("key", t["sub"], 16), "Přihlášení")
-        self.m_login = lm
-        self.rebuild_login_menu()
-        m.addAction(self.act_clip)
-        m.addAction(self.act_log)
-        m.addSeparator()
-        for key in ("sites", "ytupd", "about", None, "quit"):
-            if key is None:
-                m.addSeparator()
-                continue
-            a = self.a[key]
-            if a._icon:
-                a.setIcon(icon(a._icon, t["sub"], 16))
-            m.addAction(a)
-
-    # ================================================================ přihlášení
     def acc_state(self, acc):
         mode = acc.get("mode", "none")
         if mode == "password" and acc.get("user"):
@@ -1620,108 +2183,10 @@ class MainWindow(QMainWindow):
         return S.make_opener(acc, acc.get("cookiefile") if acc.get("mode") == "file" else None)
 
     # ================================================================ UI – kostra
-    def build_ui(self):
-        root = QWidget()
-        self.setCentralWidget(root)
-        h = QHBoxLayout(root)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(0)
-        h.addWidget(self.build_sidebar())
-        self.pages = QStackedWidget()
-        self.pages.addWidget(self.build_queue_page())
-        self.pages.addWidget(self.build_accounts_page())
-        self.pages.addWidget(self.build_settings_page())
-        h.addWidget(self.pages, 1)
-
-    def build_sidebar(self):
-        side = QFrame()
-        side.setObjectName("sidebar")
-        side.setFixedWidth(224)
-        v = QVBoxLayout(side)
-        v.setContentsMargins(14, 18, 14, 14)
-        v.setSpacing(4)
-        brand = QHBoxLayout()
-        lg = QLabel()
-        lg.setPixmap(app_icon().pixmap(38, 38))
-        brand.addWidget(lg)
-        bt = QVBoxLayout()
-        bt.setSpacing(0)
-        n = QLabel(APP_NAME)
-        n.setObjectName("brand")
-        s = QLabel("univerzální stahovač")
-        s.setObjectName("brandsub")
-        bt.addWidget(n)
-        bt.addWidget(s)
-        brand.addLayout(bt)
-        brand.addStretch()
-        v.addLayout(brand)
-        v.addSpacing(18)
-
-        self.nav = []
-        self.nav_group = QButtonGroup(self)
-        self.nav_group.setExclusive(True)
-        for i, (text, ic) in enumerate((("Stahování", "download"), ("Účty a přihlášení", "key"),
-                                        ("Nastavení", "sliders"))):
-            b = QPushButton("  " + text)
-            b.setObjectName("nav")
-            b.setCheckable(True)
-            b._icon = ic
-            b.setIconSize(QSize(18, 18))
-            b.clicked.connect(lambda _c, i=i: self.go(i))
-            self.nav_group.addButton(b)
-            self.nav.append(b)
-            v.addWidget(b)
-        self.nav[0].setChecked(True)
-        self.badge_active = QLabel("")
-        v.addSpacing(16)
-        sec = QLabel("NÁSTROJE")
-        sec.setObjectName("section")
-        sec.setContentsMargins(12, 0, 0, 4)
-        v.addWidget(sec)
-        self.tool_btns = []
-        for text, ic, fn in (("Odkazy ze stránky", "link", self.link_grabber),
-                             ("Moje úložiště", "cloud", self.storage),
-                             ("Otevřít torrent", "magnet", self.open_torrent),
-                             ("Složka se staženými", "folder", self.open_dir)):
-            b = QPushButton("  " + text)
-            b.setObjectName("nav")
-            b._icon = ic
-            b.setIconSize(QSize(18, 18))
-            b.clicked.connect(fn)
-            self.tool_btns.append(b)
-            v.addWidget(b)
-        v.addStretch()
-
-        self.side_status = QLabel("")
-        self.side_status.setObjectName("hint")
-        self.side_status.setWordWrap(True)
-        self.side_status.setContentsMargins(12, 0, 0, 8)
-        v.addWidget(self.side_status)
-        row = QHBoxLayout()
-        self.btn_theme = QPushButton()
-        self.btn_theme.setObjectName("iconbtn")
-        self.btn_theme.setToolTip("Přepnout světlý / tmavý motiv")
-        self.btn_theme.clicked.connect(lambda: self.set_theme("light" if self.cfg["theme"] == "dark" else "dark"))
-        row.addWidget(self.btn_theme)
-        self.btn_more = QToolButton()
-        self.btn_more.setObjectName("flat")
-        self.btn_more.setToolTip("Další akce")
-        self.btn_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.more_menu = QMenu(self)
-        self.more_menu.aboutToShow.connect(self.build_more_menu)
-        self.btn_more.setMenu(self.more_menu)
-        self.btn_more.setIconSize(QSize(18, 18))
-        row.addWidget(self.btn_more)
-        row.addStretch()
-        ver = QLabel(f"v{APP_VERSION}")
-        ver.setObjectName("hint")
-        row.addWidget(ver)
-        v.addLayout(row)
-        return side
-
     def go(self, i):
         self.pages.setCurrentIndex(i)
-        self.nav[i].setChecked(True)
+        for k, b in enumerate(self.nav):
+            b.setChecked(k == i)
         if i == 1:
             self.refresh_accounts()
         if i == 2:
@@ -1739,203 +2204,6 @@ class MainWindow(QMainWindow):
         return col, s
 
     # ================================================================ stránka Stahování
-    def build_queue_page(self):
-        page = QWidget()
-        v = QVBoxLayout(page)
-        v.setContentsMargins(26, 22, 26, 18)
-        v.setSpacing(14)
-
-        top = QHBoxLayout()
-        col, self.lbl_sub = self.page_header(v, "Stahování", "")
-        top.addLayout(col)
-        top.addStretch()
-        self.btn_stop = QPushButton("  Zastavit")
-        self.btn_stop.setObjectName("stop")
-        self.btn_stop.setEnabled(False)
-        self.btn_stop.clicked.connect(self.stop_queue)
-        self.btn_start = QPushButton("  Spustit frontu")
-        self.btn_start.setObjectName("start")
-        self.btn_start.clicked.connect(self.start_queue)
-        top.addWidget(self.btn_stop)
-        top.addWidget(self.btn_start)
-        v.addLayout(top)
-
-        # přidání odkazu
-        add = QFrame()
-        add.setObjectName("addbar")
-        av = QVBoxLayout(add)
-        av.setContentsMargins(14, 10, 12, 12)
-        av.setSpacing(8)
-        r1 = QHBoxLayout()
-        r1.setSpacing(10)
-        self.add_icon = QLabel()
-        r1.addWidget(self.add_icon)
-        self.e_url = QLineEdit()
-        self.e_url.setObjectName("url")
-        self.e_url.setPlaceholderText("Vložte odkaz – video, soubor, hosting nebo magnet…  (víc odkazů oddělte mezerou)")
-        self.e_url.returnPressed.connect(self.add_from_entry)
-        self.e_url.textChanged.connect(self.update_badge)
-        r1.addWidget(self.e_url, 1)
-        self.badge = QLabel("")
-        self.badge.setObjectName("badge")
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        r1.addWidget(self.badge)
-        self.btn_paste = QPushButton()
-        self.btn_paste.setObjectName("iconbtn")
-        self.btn_paste.setToolTip("Vložit ze schránky (Ctrl+Shift+V)")
-        self.btn_paste.clicked.connect(self.add_from_clipboard)
-        r1.addWidget(self.btn_paste)
-        self.btn_add = QPushButton("  Přidat")
-        self.btn_add.setObjectName("primary")
-        self.btn_add.clicked.connect(self.add_from_entry)
-        r1.addWidget(self.btn_add)
-        av.addLayout(r1)
-        r2 = QHBoxLayout()
-        r2.setSpacing(8)
-
-        def chip(items, tip):
-            cb = QComboBox()
-            cb.setObjectName("chip")
-            cb.addItems(items)
-            cb.setToolTip(tip)
-            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-            r2.addWidget(cb)
-            return cb
-        self.cb_method = chip(METHODS, "Jak stahovat – Automaticky pozná video, soubor, hosting i torrent")
-        self.cb_mode = chip(MODES, "Video, nebo jen zvuk")
-        self.cb_quality = chip(QUALITIES, "Maximální kvalita videa")
-        self.btn_dir = QPushButton()
-        self.btn_dir.setObjectName("chip")
-        self.btn_dir.setToolTip("Složka pro stahování")
-        self.btn_dir.clicked.connect(self.pick_dir)
-        r2.addWidget(self.btn_dir)
-        r2.addStretch()
-        hint = QLabel("nebo přetáhněte odkaz či .torrent do okna")
-        hint.setObjectName("hint")
-        r2.addWidget(hint)
-        av.addLayout(r2)
-        v.addWidget(add)
-        self.cb_mode.currentTextChanged.connect(self.update_mode)
-
-        # filtry + hledání
-        fr = QHBoxLayout()
-        fr.setSpacing(4)
-        self.filter_btns = []
-        fg = QButtonGroup(self)
-        fg.setExclusive(True)
-        for i, (name, _st) in enumerate(self.FILTERS):
-            b = QPushButton(name)
-            b.setObjectName("pill")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _c, i=i: self.set_filter(i))
-            fg.addButton(b)
-            self.filter_btns.append(b)
-            fr.addWidget(b)
-        self.filter_btns[0].setChecked(True)
-        fr.addStretch()
-        self.e_search = QLineEdit()
-        self.e_search.setObjectName("search")
-        self.e_search.setPlaceholderText("Hledat ve frontě…")
-        self.e_search.setClearButtonEnabled(True)
-        self.e_search.setFixedWidth(240)
-        self.e_search.textChanged.connect(lambda _t: self.apply_filter())
-        fr.addWidget(self.e_search)
-        v.addLayout(fr)
-
-        # seznam / prázdný stav
-        self.qstack = QStackedWidget()
-        self.queue = QueueList()
-        self.queue.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.delegate = QueueDelegate(self)
-        self.queue.setItemDelegate(self.delegate)
-        self.queue.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.queue.customContextMenuRequested.connect(self.table_menu)
-        self.queue.itemDoubleClicked.connect(self.on_double)
-        self.qstack.addWidget(self.queue)
-        self.qstack.addWidget(self.build_empty())
-        v.addWidget(self.qstack, 1)
-
-        # patička
-        foot = QFrame()
-        foot.setObjectName("footer")
-        fl = QHBoxLayout(foot)
-        fl.setContentsMargins(16, 10, 12, 10)
-        fl.setSpacing(16)
-        info = QVBoxLayout()
-        info.setSpacing(5)
-        self.lbl_now = QLabel("Nic se nestahuje")
-        self.lbl_now.setStyleSheet("font-weight: 700;")
-        self.pbar = QProgressBar()
-        self.pbar.setRange(0, 1000)
-        self.pbar.setTextVisible(False)
-        self.pbar.setFixedHeight(6)
-        self.lbl_info = QLabel("")
-        self.lbl_info.setObjectName("hint")
-        info.addWidget(self.lbl_now)
-        info.addWidget(self.pbar)
-        info.addWidget(self.lbl_info)
-        fl.addLayout(info, 1)
-        self.graph = SpeedGraph(self)
-        self.graph.setFixedWidth(220)
-        fl.addWidget(self.graph)
-        self.lbl_speed = QLabel("0 B/s")
-        self.lbl_speed.setStyleSheet("font-size: 14pt; font-weight: 800;")
-        self.lbl_speed.setMinimumWidth(110)
-        self.lbl_speed.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        fl.addWidget(self.lbl_speed)
-        self.btn_log = QPushButton()
-        self.btn_log.setObjectName("iconbtn")
-        self.btn_log.setCheckable(True)
-        self.btn_log.setToolTip("Výpis stahování (Ctrl+L)")
-        self.btn_log.toggled.connect(self.act_log.setChecked)
-        fl.addWidget(self.btn_log)
-        v.addWidget(foot)
-
-        self.log_box = QPlainTextEdit()
-        self.log_box.setObjectName("log")
-        self.log_box.setReadOnly(True)
-        self.log_box.setMaximumBlockCount(5000)
-        self.log_box.setPlaceholderText("Výpis stahování…")
-        self.log_box.setFixedHeight(170)
-        self.log_box.setVisible(self.cfg.get("show_log", False))
-        self.btn_log.setChecked(self.cfg.get("show_log", False))
-        v.addWidget(self.log_box)
-        return page
-
-    def build_empty(self):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.addStretch()
-        self.empty_icon = QLabel()
-        self.empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.addWidget(self.empty_icon)
-        t = QLabel("Zatím nic ke stažení")
-        t.setObjectName("emptytitle")
-        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.addWidget(t)
-        s = QLabel("Vložte odkaz nahoře, přetáhněte ho do okna, nebo zapněte sledování schránky.\n"
-                   "Umím videa z 1800+ webů, soubory, hostingy, torrenty i cloudová úložiště.")
-        s.setObjectName("hint")
-        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.addWidget(s)
-        row = QHBoxLayout()
-        row.addStretch()
-        self.empty_btns = []
-        for text, ic, fn in (("Vložit ze schránky", "clipboard", self.add_from_clipboard),
-                             ("Odkazy ze stránky", "link", self.link_grabber),
-                             ("Moje úložiště", "cloud", self.storage)):
-            b = QPushButton("  " + text)
-            b._icon = ic
-            b.clicked.connect(fn)
-            self.empty_btns.append(b)
-            row.addWidget(b)
-        row.addStretch()
-        v.addSpacing(10)
-        v.addLayout(row)
-        v.addStretch()
-        return w
-
-    # ================================================================ stránka Účty
     def build_accounts_page(self):
         page = QWidget()
         v = QVBoxLayout(page)
@@ -2032,196 +2300,6 @@ class MainWindow(QMainWindow):
         self.acc_lay.addStretch()
 
     # ================================================================ stránka Nastavení
-    def build_settings_page(self):
-        page = QWidget()
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(26, 22, 26, 18)
-        outer.setSpacing(14)
-        col, _s = self.page_header(outer, "Nastavení", "Volby se použijí pro nově přidané položky.")
-        outer.addLayout(col)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        wrap = QWidget()
-        cols = QHBoxLayout(wrap)
-        cols.setContentsMargins(0, 0, 6, 0)
-        cols.setSpacing(14)
-        left = QVBoxLayout()
-        left.setSpacing(10)
-        right = QVBoxLayout()
-        right.setSpacing(10)
-        cols.addLayout(left, 1)
-        cols.addLayout(right, 1)
-        scroll.setWidget(wrap)
-        outer.addWidget(scroll, 1)
-
-        def group(lay, title, sub=""):
-            c = card()
-            g = QGridLayout(c)
-            g.setContentsMargins(16, 14, 16, 16)
-            g.setVerticalSpacing(10)
-            g.setHorizontalSpacing(12)
-            g.setColumnStretch(1, 1)
-            t = QLabel(title)
-            t.setStyleSheet("font-weight: 800; font-size: 11pt;")
-            g.addWidget(t, 0, 0, 1, 2)
-            if sub:
-                s = QLabel(sub)
-                s.setObjectName("hint")
-                s.setWordWrap(True)
-                g.addWidget(s, 1, 0, 1, 2)
-            lay.addWidget(c)
-            return g
-
-        def combo(items):
-            cb = QComboBox()
-            cb.addItems(items)
-            return cb
-
-        def chk(text):
-            c = QCheckBox(text)
-            return c
-
-        # --- Obecné
-        g = group(left, "Obecné")
-        self.e_outdir = QLineEdit()
-        self.e_outdir.textChanged.connect(self.update_dir_chip)
-        b = QPushButton("Vybrat…")
-        b.clicked.connect(self.pick_dir)
-        hl = QHBoxLayout()
-        hl.addWidget(self.e_outdir, 1)
-        hl.addWidget(b)
-        g.addWidget(QLabel("Složka"), 2, 0)
-        g.addLayout(hl, 2, 1)
-        self.sp_parallel = QSpinBox()
-        self.sp_parallel.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.sp_parallel.setRange(1, 10)
-        self.sp_parallel.setSuffix("  najednou")
-        self.sp_parallel.valueChanged.connect(lambda v: (self.cfg.__setitem__("parallel", v), self.pump()))
-        g.addWidget(QLabel("Souběžně"), 3, 0)
-        g.addWidget(self.sp_parallel, 3, 1)
-        self.e_rate = QLineEdit()
-        self.e_rate.setPlaceholderText("bez omezení (např. 5M)")
-        g.addWidget(QLabel("Limit rychlosti"), 4, 0)
-        g.addWidget(self.e_rate, 4, 1)
-        self.ch_auto = chk("Spustit stahování hned po přidání")
-        g.addWidget(self.ch_auto, 5, 0, 1, 2)
-        self.ch_clip = chk("Sledovat schránku – zkopírované odkazy přidat samy")
-        self.ch_clip.setChecked(self.cfg.get("watch_clipboard", True))
-        self.ch_clip.toggled.connect(self.act_clip.setChecked)
-        g.addWidget(self.ch_clip, 6, 0, 1, 2)
-        self.ch_clipsup = chk("   … jen odkazy, které umím stáhnout (běžné stránky přeskočit)")
-        self.ch_clipsup.setChecked(self.cfg.get("clip_supported", True))
-        self.ch_clipsup.toggled.connect(lambda v: (self.cfg.__setitem__("clip_supported", v), save_config(self.cfg)))
-        self.ch_clip.toggled.connect(self.ch_clipsup.setEnabled)
-        self.ch_clipsup.setEnabled(self.cfg.get("watch_clipboard", True))
-        g.addWidget(self.ch_clipsup, 7, 0, 1, 2)
-        self.ch_notify = chk("Oznámení po dokončení stahování")
-        self.ch_notify.setChecked(self.cfg.get("notify", True))
-        self.ch_notify.toggled.connect(lambda v: self.cfg.__setitem__("notify", v))
-        g.addWidget(self.ch_notify, 8, 0, 1, 2)
-
-        # --- Soubory
-        g = group(left, "Soubory, hostingy a torrenty")
-        self.ch_aria = chk("Rychlé stahování přes aria2c (více spojení)")
-        g.addWidget(self.ch_aria, 2, 0, 1, 2)
-        self.sp_conn = QSpinBox()
-        self.sp_conn.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.sp_conn.setRange(1, 16)
-        self.sp_conn.setSuffix("  spojení")
-        g.addWidget(QLabel("Na jeden soubor"), 3, 0)
-        g.addWidget(self.sp_conn, 3, 1)
-        self.ch_extract = chk("Rozbalit archivy po stažení")
-        self.ch_extdel = chk("Smazat archiv po rozbalení")
-        g.addWidget(self.ch_extract, 4, 0, 1, 2)
-        g.addWidget(self.ch_extdel, 5, 0, 1, 2)
-        self.ch_extract.toggled.connect(self.ch_extdel.setEnabled)
-        if not self.tools.get("aria2c"):
-            self.ch_aria.setEnabled(False)
-            self.ch_aria.setText("aria2c není nainstalovaný")
-            self.sp_conn.setEnabled(False)
-
-        # --- Torrenty
-        g = group(left, "Torrenty", "Privátní trackery vyžadují sdílení (poměr) – bez seedování "
-                                    "hrozí za „hit & run“ zablokování účtu.")
-        self.ch_seed_priv = chk("Po stažení seedovat privátní torrenty")
-        self.ch_seed_pub = chk("Po stažení seedovat i veřejné torrenty")
-        g.addWidget(self.ch_seed_priv, 2, 0, 1, 2)
-        g.addWidget(self.ch_seed_pub, 3, 0, 1, 2)
-        self.sp_ratio = QDoubleSpinBox()
-        self.sp_ratio.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
-        self.sp_ratio.setRange(0.1, 20.0)
-        self.sp_ratio.setSingleStep(0.1)
-        self.sp_ratio.setDecimals(1)
-        self.sp_ratio.setPrefix("do poměru  ")
-        g.addWidget(QLabel("Seedovat"), 4, 0)
-        g.addWidget(self.sp_ratio, 4, 1)
-        self.sp_seedmin = QSpinBox()
-        self.sp_seedmin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.sp_seedmin.setRange(1, 10080)
-        self.sp_seedmin.setPrefix("nejdéle  ")
-        self.sp_seedmin.setSuffix("  min")
-        g.addWidget(QLabel(""), 5, 0)
-        g.addWidget(self.sp_seedmin, 5, 1)
-        tip = QLabel("Odkaz na torrent z privátního trackeru (download.php…) potřebuje přihlášení: "
-                     "v Účtech přidejte web trackeru s cookies z prohlížeče.")
-        tip.setObjectName("hint")
-        tip.setWordWrap(True)
-        g.addWidget(tip, 6, 0, 1, 2)
-
-        # --- Vzhled
-        g = group(left, "Vzhled")
-        self.cb_theme = combo(["Tmavý", "Světlý"])
-        self.cb_theme.currentIndexChanged.connect(lambda i: self.set_theme("dark" if i == 0 else "light"))
-        g.addWidget(QLabel("Motiv"), 2, 0)
-        g.addWidget(self.cb_theme, 2, 1)
-        left.addStretch()
-
-        # --- Video
-        g = group(right, "Video a zvuk", "Režim a kvalitu vybíráte přímo u pole pro odkaz.")
-        self.cb_cont = combo(CONTAINERS)
-        self.cb_audio = combo(AUDIOS)
-        g.addWidget(QLabel("Kontejner"), 2, 0)
-        g.addWidget(self.cb_cont, 2, 1)
-        g.addWidget(QLabel("Zvuková stopa"), 3, 0)
-        g.addWidget(self.cb_audio, 3, 1)
-        self.ch_subs = chk("Stáhnout a vložit CZ/SK titulky")
-        self.ch_thumb = chk("Vložit náhledový obrázek")
-        self.ch_meta = chk("Vložit metadata (název, popis…)")
-        self.ch_pl = chk("U playlistů a seriálů stáhnout všechny díly")
-        for i, w in enumerate((self.ch_subs, self.ch_thumb, self.ch_meta, self.ch_pl)):
-            g.addWidget(w, 4 + i, 0, 1, 2)
-        self.e_template = QLineEdit()
-        self.e_template.setToolTip("Šablona yt-dlp, např. %(series)s/%(title)s.%(ext)s")
-        g.addWidget(QLabel("Název souboru"), 8, 0)
-        g.addWidget(self.e_template, 8, 1)
-        self.e_extra = QLineEdit()
-        self.e_extra.setPlaceholderText("další parametry yt-dlp")
-        g.addWidget(QLabel("Parametry"), 9, 0)
-        g.addWidget(self.e_extra, 9, 1)
-
-        # --- Nástroje
-        g = group(right, "Nástroje", "Programy, které Stahovač využívá.")
-        self.tool_labels = {}
-        for i, (name, key, desc, _hint) in enumerate(self.TOOL_ROWS):
-            n = QLabel(f"<b>{name}</b>  <span style='color:gray'>{desc}</span>")
-            st = QLabel("")
-            st.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.tool_labels[key] = st
-            g.addWidget(n, 2 + i, 0)
-            g.addWidget(st, 2 + i, 1)
-        row = QHBoxLayout()
-        b = QPushButton("Zkontrolovat znovu")
-        b.clicked.connect(lambda: (self.detect_tools(), self.refresh_tools()))
-        row.addWidget(b)
-        b = QPushButton("Aktualizovat yt-dlp")
-        b.clicked.connect(self.update_ytdlp)
-        row.addWidget(b)
-        row.addStretch()
-        g.addLayout(row, 2 + len(self.TOOL_ROWS), 0, 1, 2)
-        right.addStretch()
-        return page
-
     def refresh_tools(self):
         t = self.theme()
         for _n, key, _d, hint in self.TOOL_ROWS:
@@ -2235,127 +2313,19 @@ class MainWindow(QMainWindow):
                            f"<code style='color:{t['sub']}'>{hint}</code>")
 
     # ================================================================ volby
-    def load_opts(self):
-        o = self.cfg["opts"]
-        self.cb_method.setCurrentText(o["method"])
-        self.cb_mode.setCurrentText(o["mode"])
-        self.cb_quality.setCurrentText(o["quality"])
-        self.cb_cont.setCurrentText(o["container"])
-        self.cb_audio.setCurrentText(o["audio"])
-        self.ch_subs.setChecked(o["subs"])
-        self.ch_thumb.setChecked(o["thumb"])
-        self.ch_meta.setChecked(o["meta"])
-        self.ch_pl.setChecked(o.get("playlist", True))
-        self.e_outdir.setText(o["outdir"])
-        self.e_template.setText(o["template"])
-        self.e_rate.setText(o["rate"])
-        self.e_extra.setText(o["extra"])
-        self.ch_aria.setChecked(o["aria2"] and bool(self.tools.get("aria2c")))
-        self.sp_conn.setValue(int(o["connections"]))
-        self.ch_extract.setChecked(o["extract"])
-        self.ch_extdel.setChecked(o["extract_delete"])
-        self.ch_extdel.setEnabled(o["extract"])
-        self.ch_seed_priv.setChecked(o.get("seed_private", True))
-        self.ch_seed_pub.setChecked(o.get("seed_public", False))
-        self.sp_ratio.setValue(float(o.get("seed_ratio", 1.0)))
-        self.sp_seedmin.setValue(int(o.get("seed_minutes", 120)))
-        self.sp_parallel.setValue(int(self.cfg.get("parallel", 3)))
-        self.ch_auto.setChecked(self.cfg.get("auto_start", False))
-        self.cb_theme.blockSignals(True)
-        self.cb_theme.setCurrentIndex(0 if self.cfg["theme"] == "dark" else 1)
-        self.cb_theme.blockSignals(False)
-        self.update_mode()
-        self.update_dir_chip()
-
-    def current_opts(self):
-        return {
-            "outdir": self.e_outdir.text().strip() or default_outdir(),
-            "template": self.e_template.text().strip() or DEFAULT_OPTS["template"],
-            "method": self.cb_method.currentText(),
-            "mode": self.cb_mode.currentText(), "quality": self.cb_quality.currentText(),
-            "audio": self.cb_audio.currentText(), "container": self.cb_cont.currentText(),
-            "subs": self.ch_subs.isChecked(), "thumb": self.ch_thumb.isChecked(),
-            "meta": self.ch_meta.isChecked(), "playlist": self.ch_pl.isChecked(),
-            "rate": self.e_rate.text(), "extra": self.e_extra.text(),
-            "aria2": self.ch_aria.isChecked() or (not self.tools.get("aria2c") and self.cfg["opts"]["aria2"]),
-            "connections": self.sp_conn.value(), "extract": self.ch_extract.isChecked(),
-            "extract_delete": self.ch_extdel.isChecked(),
-            "seed_private": self.ch_seed_priv.isChecked(), "seed_public": self.ch_seed_pub.isChecked(),
-            "seed_ratio": self.sp_ratio.value(), "seed_minutes": self.sp_seedmin.value(),
-        }
-
     def update_mode(self, *_):
         video = self.cb_mode.currentText() == "Video"
         for w in (self.cb_quality, self.cb_cont, self.ch_subs):
             w.setEnabled(video)
 
-    def update_dir_chip(self, *_):
-        if not hasattr(self, "btn_dir"):
-            return
-        d = self.e_outdir.text().strip() or default_outdir()
-        name = os.path.basename(d.rstrip("/\\")) or d
-        self.btn_dir.setText("  " + name)
-        self.btn_dir.setToolTip("Složka pro stahování: " + d)
-
-    # ================================================================ motiv
     def theme(self):
         return THEMES[self.cfg.get("theme", "dark")]
-
-    def apply_theme(self):
-        app = QApplication.instance()
-        t = self.theme()
-        pal = QPalette()
-        for role, key in ((QPalette.ColorRole.Window, "bg"), (QPalette.ColorRole.Base, "input"),
-                          (QPalette.ColorRole.Text, "text"), (QPalette.ColorRole.WindowText, "text"),
-                          (QPalette.ColorRole.Button, "card"), (QPalette.ColorRole.ButtonText, "text"),
-                          (QPalette.ColorRole.Highlight, "accent"), (QPalette.ColorRole.ToolTipBase, "panel"),
-                          (QPalette.ColorRole.ToolTipText, "text"),
-                          (QPalette.ColorRole.AlternateBase, "panel"),
-                          (QPalette.ColorRole.PlaceholderText, "sub")):
-            pal.setColor(role, QColor(t[key]))
-        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("white"))
-        app.setPalette(pal)
-        app.setStyleSheet(stylesheet(t))
-        # ikony
-        for b in self.nav + self.tool_btns:
-            b.setIcon(icon(b._icon, t["sub"], 18))
-        for b in self.empty_btns + self.acc_btns:
-            b.setIcon(icon(b._icon, "white" if b.objectName() == "primary" else t["text"], 16))
-        self.btn_theme.setIcon(icon("sun" if t["dark"] else "moon", t["sub"], 18))
-        self.btn_more.setIcon(icon("more", t["sub"], 18))
-        self.btn_paste.setIcon(icon("clipboard", t["sub"], 18))
-        self.btn_add.setIcon(icon("plus", "white", 16, t["sub"]))
-        self.btn_start.setIcon(icon("play", "white", 14, t["sub"]))
-        self.btn_stop.setIcon(icon("stop", t["err"], 14, t["sub"]))
-        self.btn_log.setIcon(icon("terminal", t["sub"], 18))
-        self.btn_dir.setIcon(icon("folder", t["sub"], 15))
-        self.add_icon.setPixmap(icon_pixmap("link", t["sub"], 20))
-        self.empty_icon.setPixmap(icon_pixmap("download", t["border"] if t["dark"] else "#c9ced8", 84, 1.4))
-        self.update_badge(self.e_url.text())
-        self.refresh_accounts()
-        self.refresh_tools()
-        self.refresh_table()
-        self.graph.update()
-
-    def set_theme(self, th):
-        self.cfg["theme"] = th
-        self.cb_theme.blockSignals(True)
-        self.cb_theme.setCurrentIndex(0 if th == "dark" else 1)
-        self.cb_theme.blockSignals(False)
-        self.apply_theme()
-        save_config(self.cfg)
-
-    def toggle_log(self, on):
-        self.log_box.setVisible(on)
-        self.btn_log.blockSignals(True)
-        self.btn_log.setChecked(on)
-        self.btn_log.blockSignals(False)
-        self.cfg["show_log"] = on
 
     def toggle_clip(self, on):
         self.cfg["watch_clipboard"] = on
         if hasattr(self, "clipw"):
             self.clipw.start() if on else self.clipw.stop()
+            self.update_clip_label()
         if hasattr(self, "ch_clip"):
             self.ch_clip.blockSignals(True)
             self.ch_clip.setChecked(on)
@@ -2364,6 +2334,7 @@ class MainWindow(QMainWindow):
         self.toast("Sledování schránky zapnuto" if on else "Sledování schránky vypnuto")
 
     def toast(self, text, ms=3500):
+        self._toast_until = time.time() + ms / 1000
         self.lbl_info.setText(text)
         QTimer.singleShot(ms, lambda: self.lbl_info.text() == text and self.update_summary(force=True))
 
@@ -2420,17 +2391,6 @@ class MainWindow(QMainWindow):
         name = h.split(".")[-2] if h.count(".") >= 1 else (h or "web")
         return name[:1].upper() + name[1:12], "#7d8590"
 
-    def update_badge(self, text):
-        url = text.strip().split()[0] if text.strip() else ""
-        if not url:
-            self.badge.hide()
-            return
-        name, color = self.classify(url)
-        self.badge.setText(name)
-        self.badge.setStyleSheet(f"background: {color};")
-        self.badge.show()
-
-    # ================================================================ přidávání
     def tokens(self, text):
         out = []
         for u in text.split():
@@ -2444,43 +2404,6 @@ class MainWindow(QMainWindow):
             elif u.lower().endswith(".torrent") and os.path.isfile(u):
                 out.append(os.path.abspath(u))
         return out
-
-    def add_urls(self, text, extras=None, quiet=False):
-        urls = self.tokens(text) if isinstance(text, str) else list(text)
-        if not urls:
-            if not quiet:
-                self.toast("Nebyl nalezen žádný platný odkaz")
-            return 0
-        opts = self.current_opts()
-        known = {it["url"] for it in self.items if it["status"] not in ("Hotovo", "Chyba")}
-        n = 0
-        for u in urls:
-            if u in known:
-                continue
-            known.add(u)
-            title = ""
-            if u.startswith("rclone:"):
-                title = u[7:]
-            elif os.path.isfile(u):
-                title = os.path.basename(u)
-            self.items.append({"id": self.next_id, "url": u, "title": title, "kind": "",
-                               "status": "Čeká", "pct": 0.0, "speed": "", "eta": "", "size": "",
-                               "msg": "", "opts": dict(opts), "extra": (extras or {}).get(u, {})})
-            self.next_id += 1
-            n += 1
-        self.refresh_table()
-        self.toast(f"Přidáno do fronty: {n}" if n else "Odkaz už ve frontě je")
-        self.save_all()
-        if n and self.pages.currentIndex() != 0:
-            self.go(0)
-        if n and (self.cfg.get("auto_start") or self.running):
-            self.start_queue() if not self.running else self.pump()
-        return n
-
-    def add_from_entry(self):
-        t = self.e_url.text().strip()
-        if t and self.add_urls(t):
-            self.e_url.clear()
 
     def add_from_clipboard(self):
         self.add_urls(QApplication.clipboard().text())
@@ -2516,13 +2439,6 @@ class MainWindow(QMainWindow):
             self.toast(f"Ze schránky přidáno: {n}")
             if not self.isActiveWindow():
                 self.notify("Přidáno ze schránky", name if n == 1 else f"{name} a další ({n - 1})")
-
-    def link_grabber(self):
-        t = self.e_url.text().strip()
-        d = LinkGrabberDialog(self, t if t.startswith("http") else "")
-        if d.exec() and d.chosen:
-            self.add_urls(d.chosen)
-            self.e_url.clear()
 
     def storage(self):
         self.detect_tools()
@@ -2574,93 +2490,11 @@ class MainWindow(QMainWindow):
             tip += "\n\nChyba: " + it["msg"]
         return tip
 
-    def refresh_table(self):
-        if not hasattr(self, "queue"):
-            return
-        sel = set(self.selected_ids())
-        self.by_id = {it["id"]: it for it in self.items}
-        self.queue.blockSignals(True)
-        self.queue.clear()
-        for it in self.items:
-            li = QListWidgetItem()
-            li.setData(Qt.ItemDataRole.UserRole, it["id"])
-            li.setSizeHint(QSize(100, QueueDelegate.H))
-            self.queue.addItem(li)
-            if it["id"] in sel:
-                li.setSelected(True)
-        self.queue.blockSignals(False)
-        self.apply_filter()
-        self.update_count()
-
-    def set_filter(self, i):
-        self.filter_idx = i
-        self.apply_filter()
-
-    def apply_filter(self):
-        _n, sts = self.FILTERS[self.filter_idx]
-        q = self.e_search.text().strip().lower() if hasattr(self, "e_search") else ""
-        visible = 0
-        for r in range(self.queue.count()):
-            li = self.queue.item(r)
-            it = self.by_id.get(li.data(Qt.ItemDataRole.UserRole))
-            show = bool(it) and (sts is None or it["status"] in sts) and \
-                (not q or q in (it["title"] + " " + it["url"]).lower())
-            li.setHidden(not show)
-            visible += show
-        self.qstack.setCurrentIndex(0 if self.items else 1)
-
-    def update_count(self):
-        def c(sts):
-            return sum(i["status"] in sts for i in self.items)
-        for (name, sts), b in zip(self.FILTERS, self.filter_btns):
-            n = len(self.items) if sts is None else c(sts)
-            b.setText(f"{name}  {n}" if n else name)
-        act, wait, done = c(ACTIVE), c(("Čeká",)), c(("Hotovo",))
-        if self.items:
-            self.lbl_sub.setText(f"{len(self.items)} položek · stahuje {act} · čeká {wait} · hotovo {done}")
-        else:
-            self.lbl_sub.setText("Fronta je prázdná")
-        self.nav[0].setText("  Stahování" + (f"   ({act})" if act else ""))
-        self.qstack.setCurrentIndex(0 if self.items else 1)
-
     def row_of(self, iid):
         for r, it in enumerate(self.items):
             if it["id"] == iid:
                 return r, it
         return None, None
-
-    def update_row(self, iid):
-        _r, it = self.row_of(iid)
-        if it is None:
-            return
-        _n, sts = self.FILTERS[self.filter_idx]
-        if sts is not None:
-            for r in range(self.queue.count()):
-                li = self.queue.item(r)
-                if li.data(Qt.ItemDataRole.UserRole) == iid:
-                    li.setHidden(it["status"] not in sts)
-                    break
-        self.queue.viewport().update()
-
-    def animate(self):
-        if any(it["status"] in INDETERMINATE for it in self.items if it["id"] in self.tasks):
-            self.queue.viewport().update()
-
-    def selected_ids(self):
-        if not hasattr(self, "queue"):
-            return []
-        return [li.data(Qt.ItemDataRole.UserRole) for li in self.queue.selectedItems()]
-
-    def sel_items(self):
-        ids = set(self.selected_ids())
-        return [it for it in self.items if it["id"] in ids]
-
-    def on_double(self, li):
-        it = self.by_id.get(li.data(Qt.ItemDataRole.UserRole))
-        if it and it.get("path") and os.path.exists(it["path"]):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(it["path"]))
-        else:
-            self.open_dir()
 
     def item_action(self, iid, name):
         it = self.by_id.get(iid)
@@ -2697,30 +2531,6 @@ class MainWindow(QMainWindow):
             self.save_all()
         self.schedule_save()
 
-    def move(self, d):
-        sel = set(self.selected_ids())
-        if not sel:
-            return
-        rng = range(len(self.items) - 1, -1, -1) if d > 0 else range(len(self.items))
-        for i in rng:
-            j = i + d
-            if self.items[i]["id"] in sel and 0 <= j < len(self.items) and self.items[j]["id"] not in sel:
-                self.items[i], self.items[j] = self.items[j], self.items[i]
-        self.refresh_table()
-        self.schedule_save()
-
-    def remove_selected(self):
-        if self.pages.currentIndex() != 0 or self.e_search.hasFocus() or self.e_url.hasFocus():
-            return
-        sel = set(self.selected_ids())
-        for iid in sel:
-            if iid in self.tasks:
-                self.pausing.add(iid)
-                self.tasks[iid].stop()
-        self.items = [it for it in self.items if it["id"] not in sel]
-        self.refresh_table()
-        self.save_all()
-
     def pause_selected(self):
         for it in self.sel_items():
             self.item_action(it["id"], "pause")
@@ -2751,37 +2561,6 @@ class MainWindow(QMainWindow):
             self.items = []
             self.refresh_table()
             self.save_all()
-
-    def table_menu(self, pos):
-        li = self.queue.itemAt(pos)
-        if li and not li.isSelected():
-            self.queue.clearSelection()
-            li.setSelected(True)
-        items = self.sel_items()
-        if not items:
-            return
-        t = self.theme()
-        m = QMenu(self)
-
-        def add(text, fn, ic=None):
-            a = m.addAction(icon(ic, t["sub"], 16), text, fn) if ic else m.addAction(text, fn)
-            return a
-        add("Pokračovat / stáhnout znovu", self.requeue, "play")
-        add("Pozastavit", self.pause_selected, "pause")
-        m.addSeparator()
-        add("Posunout nahoru", lambda: self.move(-1))
-        add("Posunout dolů", lambda: self.move(1))
-        m.addSeparator()
-        add("Kopírovat odkaz", self.copy_link, "clipboard")
-        add("Otevřít v prohlížeči", self.open_link, "globe")
-        add("Otevřít složku", lambda: self.item_action(items[0]["id"], "folder"), "folder")
-        if len(items) == 1 and items[0].get("path") and os.path.exists(items[0]["path"]):
-            add("Otevřít soubor", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(items[0]["path"])), "file")
-        if len(items) == 1 and items[0]["url"].startswith("http"):
-            add("Odkazy z této stránky…", lambda: self.grab_from(items[0]["url"]), "link")
-        m.addSeparator()
-        add("Odebrat", lambda: [self.item_action(i["id"], "remove") for i in items], "x")
-        m.exec(self.queue.viewport().mapToGlobal(pos))
 
     def grab_from(self, url):
         d = LinkGrabberDialog(self, url)
@@ -2815,31 +2594,6 @@ class MainWindow(QMainWindow):
             self.toast("Složka zatím neexistuje")
 
     # ================================================================ správce stahování
-    def start_queue(self):
-        if not any(it["status"] == "Čeká" for it in self.items):
-            if self.e_url.text().strip():
-                self.add_from_entry()
-            if not any(it["status"] == "Čeká" for it in self.items):
-                if not self.tasks:
-                    self.toast("Ve frontě nic nečeká")
-                return
-        self.detect_tools()
-        for it in self.items:
-            if it["status"] == "Čeká" and self.account_for(it["url"]).get("key") == "iprima" \
-                    and self.account_for(it["url"]).get("mode") == "none":
-                if QMessageBox.question(self, "iPrima", "Ve frontě je video z iPrima, ale přihlášení je "
-                                        "vypnuté.\nBez účtu stahování nejspíš selže. Pokračovat?") != \
-                        QMessageBox.StandardButton.Yes:
-                    return
-                break
-        self.save_all()
-        if not self.running:
-            self.running = True
-            self.ok = self.err = 0
-        self.btn_start.setEnabled(False)
-        self.btn_stop.setEnabled(True)
-        self.pump()
-
     def env(self):
         return {"tools": dict(self.tools), "media_domains": self.media_domains,
                 "account": self.account_lookup, "ytdlp_args": build_args, "masked": masked}
@@ -2856,20 +2610,6 @@ class MainWindow(QMainWindow):
                 self.start_item(it)
         if not self.tasks and not any(it["status"] == "Čeká" for it in self.items):
             self.finish()
-
-    def start_item(self, it):
-        it.update(status="Zjišťuji…", speed="", eta="", msg="")
-        t = S.Task(it, self.env(), self)
-        t.progress.connect(self.on_progress)
-        t.titled.connect(self.on_titled)
-        t.status.connect(self.on_status)
-        t.log.connect(self.log)
-        t.finished_item.connect(self.on_done)
-        t.finished.connect(t.deleteLater)
-        self.tasks[it["id"]] = t
-        self.update_row(it["id"])
-        self.update_count()
-        t.start()
 
     def on_progress(self, iid, pct, speed, eta, size):
         it = self.by_id.get(iid)
@@ -2931,90 +2671,12 @@ class MainWindow(QMainWindow):
         self.running = False
         for t in list(self.tasks.values()):
             t.stop()
-        self.lbl_now.setText("Zastavuji…" if self.tasks else "Nic se nestahuje")
+        self.toast("Zastavuji…" if self.tasks else "Zastaveno")
         if not self.tasks:
             self.finish()
 
-    def finish(self):
-        was = self.running
-        self.running = False
-        self.btn_start.setEnabled(True)
-        self.btn_stop.setEnabled(False)
-        self.pbar.setValue(0)
-        self.lbl_now.setText("Nic se nestahuje")
-        self.lbl_speed.setText("0 B/s")
-        msg = f"Hotovo {self.ok}" + (f" · chyby {self.err}" if self.err else "")
-        self.lbl_info.setText(msg)
-        self.side_status.setText("")
-        self.save_all()
-        if was and (self.ok or self.err):
-            QApplication.alert(self)
-            self.notify("Stahování dokončeno", msg)
-
-    def update_summary(self, force=False):
-        act = [it for it in self.items if it["id"] in self.tasks]
-        speed = sum(parse_speed(it.get("speed", "")) for it in act)
-        self.graph.push(speed)
-        if not act:
-            if force:
-                self.lbl_info.setText("")
-            return
-        avg = sum(it["pct"] for it in act) / len(act)
-        self.pbar.setValue(int(avg * 10))
-        names = ", ".join((it["title"] or it["url"])[:40] for it in act[:2])
-        more = f" a další {len(act) - 2}" if len(act) > 2 else ""
-        self.lbl_now.setText(f"Stahuje se {len(act)}: {names}{more}")
-        waiting = sum(it["status"] == "Čeká" for it in self.items)
-        self.lbl_speed.setText(f"{S.human(speed)}/s")
-        self.lbl_info.setText(f"čeká {waiting}  ·  hotovo {self.ok}" + (f"  ·  chyby {self.err}" if self.err else ""))
-        self.side_status.setText(f"⬇ {len(act)} aktivní · {S.human(speed)}/s")
-        if self.tray:
-            self.tray.setToolTip(f"{APP_NAME} – stahuje {len(act)}, {S.human(speed)}/s")
-
-    def log(self, text):
-        self.log_box.moveCursor(self.log_box.textCursor().MoveOperation.End)
-        self.log_box.insertPlainText(text)
-        self.log_box.ensureCursorVisible()
-
-    # ================================================================ uložení fronty
     def schedule_save(self):
         self.save_timer.start(1500)
-
-    def save_queue(self):
-        data = []
-        for it in self.items[-2000:]:
-            d = {k: it.get(k) for k in ("id", "url", "title", "kind", "status", "pct", "size",
-                                        "msg", "opts", "extra", "path")}
-            if d["status"] in ACTIVE:
-                d["status"] = "Čeká"
-            data.append(d)
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            with open(QUEUE_PATH, "w", encoding="utf-8") as f:
-                json.dump({"next_id": self.next_id, "items": data}, f, ensure_ascii=False)
-        except Exception:
-            pass
-
-    def load_queue(self):
-        try:
-            with open(QUEUE_PATH, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            self.refresh_table()
-            return
-        for d in data.get("items", []):
-            o = dict(DEFAULT_OPTS)
-            o.update(d.get("opts") or {})
-            self.items.append({"id": d.get("id", self.next_id), "url": d["url"], "title": d.get("title", ""),
-                               "kind": d.get("kind", ""), "status": d.get("status", "Čeká"),
-                               "pct": float(d.get("pct") or 0), "speed": "", "eta": "",
-                               "size": d.get("size") or "", "msg": d.get("msg") or "", "opts": o,
-                               "extra": d.get("extra") or {}, "path": d.get("path")})
-        self.next_id = max([data.get("next_id", 1)] + [i["id"] + 1 for i in self.items])
-        self.refresh_table()
-        waiting = sum(i["status"] == "Čeká" for i in self.items)
-        if waiting:
-            self.lbl_info.setText(f"Obnovena fronta – čeká {waiting} položek (F5 = spustit)")
 
     def save_all(self):
         self.cfg["opts"] = self.current_opts()
@@ -3024,27 +2686,6 @@ class MainWindow(QMainWindow):
         self.save_queue()
 
     # ================================================================ ostatní
-    def update_ytdlp(self):
-        exe = bundled("yt-dlp") or shutil.which("yt-dlp")
-        if exe and (FROZEN or bundled("yt-dlp") or not exe.startswith(os.path.dirname(sys.executable))):
-            cmd = [exe, "-U"]
-        else:
-            cmd = [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"]
-            if os.name != "nt" and sys.prefix == sys.base_prefix:
-                cmd.insert(4, "--user")
-        self.go(0)
-        self.act_log.setChecked(True)
-        self.log(f"\n━━━ Aktualizace yt-dlp\n$ {' '.join(cmd)}\n")
-        p = QProcess(self)
-        p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        p.readyReadStandardOutput.connect(
-            lambda: self.log(bytes(p.readAllStandardOutput()).decode("utf-8", "replace")))
-        p.finished.connect(lambda c, _s: self.log("✔ Hotovo\n" if c == 0 else
-                                                  f"✖ Skončilo s kódem {c} (zkuste "
-                                                  "pip install --user --break-system-packages -U yt-dlp)\n"))
-        self.upd = p
-        p.start(cmd[0], cmd[1:])
-
     def about(self):
         QMessageBox.about(self, "O programu",
                           f"<h3>{APP_NAME} {APP_VERSION}</h3>"
@@ -3075,6 +2716,8 @@ class MainWindow(QMainWindow):
             self.tray.hide()
         e.accept()
         QApplication.quit()
+
+
 
 
 def main():
