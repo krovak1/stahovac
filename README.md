@@ -17,7 +17,7 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
 | Hosting | Bez účtu | S účtem |
 |---|---|---|
 | Webshare.cz | pomalu | přes API (VIP rychle) |
-| Fastshare.cz | – (captcha) | jméno a heslo nebo cookies z prohlížeče, z kreditu |
+| Fastshare (.cz, .cloud) | zdarma pomalu, pokud nechce captchu | jméno a heslo nebo cookies z prohlížeče, z kreditu |
 | Datoid.cz | – | e-mail a heslo, oficiální API, z kreditu |
 | Hellspy | – | jméno a heslo nebo cookies z prohlížeče |
 | Sdílej.cz | pomalé stahování zdarma | jméno a heslo nebo cookies z prohlížeče |

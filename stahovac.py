@@ -39,7 +39,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.6"
+APP_VERSION = "3.6.1"
 
 # ------------------------------------------------------------------ cesty
 
@@ -119,7 +119,8 @@ BUILTIN = [
     ("webshare", "Webshare.cz", ["webshare.cz"], "#f39c12",
      "Bez účtu stahuje Webshare pomalu a s omezením. Přihlášení (zvlášť VIP) zrychlí "
      "stahování. Zadejte uživatelské jméno nebo e-mail a heslo z webshare.cz."),
-    ("fastshare", "Fastshare.cz", ["fastshare.cz", "fastshare.live"], "#e94e1b",
+    ("fastshare", "Fastshare.cz", ["fastshare.cz", "fastshare.cloud", "fastshare.live", "fastshare.sk",
+                                   "fastshare.eu"], "#e94e1b",
      "Fastshare: zadejte jméno a heslo, nebo zvolte „Cookies z prohlížeče“ (stačí být na fastshare.cz "
      "přihlášený ve Firefoxu) – to je nejspolehlivější. Stahování z kreditu."),
     ("datoid", "Datoid.cz", ["datoid.cz", "datoid.sk"], "#00a0e3",

@@ -178,23 +178,108 @@ HINT = "V Účtech u hostingu zadejte jméno a heslo, nebo „Cookies z prohlí�
 
 
 # ------------------------------------------------------------------ Fastshare
+# Stejná služba běží na více doménách (fastshare.cz, fastshare.cloud, fastshare.live…);
+# účet a přihlášení jsou na fastshare.cz, proto se při přihlášení stahuje přes fastshare.cz.
+FS_DOMAINS = ["fastshare.cz", "fastshare.cloud", "fastshare.live", "fastshare.sk", "fastshare.eu"]
+FS_LINKS = [r'["\'](https?://data\d*\.fastshare\.\w+/download\.php\?[^"\'\s<>]+)',
+            r'["\'](https?://[^"\'\s<>]*fastshare\.\w+/[^"\'\s<>]*download\.php\?[^"\'\s<>]+)',
+            r'["\'](https?://[a-z0-9.-]*fastshare\.\w+/[^"\'\s<>]*(?:dwn|stahnout|getfile)[^"\'\s<>]*)',
+            r'action=["\'](https?://data\d*\.fastshare\.\w+/[^"\']+)']
+
 
 def _fs_login(op, user, pw):
-    try:
-        _f, _h, page = _page(op, "https://fastshare.cz/sql.php", data={"login": user, "heslo": pw},
-                             headers={"Referer": "https://fastshare.cz/"})
-    except Exception:
-        return False
-    return any(c.name.lower() in ("fastshare", "lg", "user", "fs_user") or "login" in c.name.lower()
-               for c in op.jar) or "odhlásit" in page.lower()
+    for base in ("https://fastshare.cz", "https://fastshare.cloud"):
+        for path, data in (("/sql.php", {"login": user, "heslo": pw}),
+                           ("/login", {"login": user, "heslo": pw, "email": user, "password": pw})):
+            try:
+                _f, _h, page = _page(op, base + path, data=data, headers={"Referer": base + "/"})
+            except Exception:
+                continue
+            if "odhlásit" in page.lower() or "logout" in page.lower() or any(
+                    c.name.lower() in ("fastshare", "lg", "user", "fs_user") or "login" in c.name.lower()
+                    or "sess" in c.name.lower() for c in op.jar):
+                return True
+    return False
+
+
+def _fs_free(task, op, final, page):
+    """Stažení zdarma: formulář bez captchy (pomalé)."""
+    for fm in re.finditer(r"<form\b([^>]*)>(.*?)</form>", page, re.I | re.S):
+        attrs, body = fm.group(1), fm.group(2)
+        act = re.search(r'action=["\']([^"\']*)', attrs, re.I)
+        act = html.unescape(act.group(1)) if act else ""
+        if not re.search(r"free|zdarma|download|stahn|dwn", act + body, re.I) or re.search(r'type=["\']?password', body, re.I):
+            continue
+        if re.search(r"captcha|securimage", body, re.I):
+            continue
+        data = {}
+        for inp in re.finditer(r"<input\b[^>]*>", body, re.I):
+            nm = re.search(r'name=["\']([^"\']+)', inp.group(0), re.I)
+            vl = re.search(r'value=["\']([^"\']*)', inp.group(0), re.I)
+            if nm:
+                data[html.unescape(nm.group(1))] = html.unescape(vl.group(1)) if vl else ""
+        target = urllib.parse.urljoin(final, act or final)
+        post = re.search(r'method=["\']?post', attrs, re.I)
+        try:
+            if post:
+                req = urllib.request.Request(target, data=urllib.parse.urlencode(data).encode(),
+                                             headers={"Referer": final})
+            else:
+                req = urllib.request.Request(target + ("&" if "?" in target else "?") + urllib.parse.urlencode(data),
+                                             headers={"Referer": final})
+            with op.open(req, timeout=30) as r:
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if "text/html" not in ctype:
+                    return r.geturl()
+                after = r.read().decode("utf-8", "replace")
+                link = _find_link(after, r.geturl(), FS_LINKS)
+                if link:
+                    return link
+        except Exception as e:
+            task.log.emit(f"Fastshare zdarma: {e}\n")
+    return None
 
 
 def resolve_fastshare(task, url):
-    return _scrape(task, url, "Fastshare", "fastshare", ["https://fastshare.cz/", "https://fastshare.cz/prihlaseni"],
-                   [r'["\'](https?://data\d*\.fastshare\.cz/download\.php\?[^"\'\s<>]+)',
-                    r'["\'](https?://[^"\'\s<>]*fastshare\.cz/[^"\'\s<>]*download\.php\?[^"\'\s<>]+)',
-                    r'action=["\'](https?://data\d*\.fastshare\.cz/[^"\']+)'],
-                   HINT, special=_fs_login)
+    name = "Fastshare"
+    op, logged = session(task, "fastshare", ["https://fastshare.cz/login", "https://fastshare.cz/"], special=_fs_login)
+    u = urllib.parse.urlparse(url)
+    tries = [url]
+    if logged and u.hostname and not u.hostname.endswith("fastshare.cz"):
+        tries.insert(0, urllib.parse.urlunparse(u._replace(netloc="fastshare.cz")))   # účet platí na .cz
+    final = page = ""
+    for t in tries:
+        try:
+            final, _h, page = _page(op, t)
+            if _find_link(page, final, FS_LINKS) or not _gone(page):
+                break
+        except Exception as e:
+            task.log.emit(f"{name}: {t} – {e}\n")
+    if not page:
+        raise DownloadError(f"{name}: stránku souboru se nepodařilo načíst")
+    title = _title(page)
+    link = _find_link(page, final, FS_LINKS)
+    if not link and _gone(page):
+        raise DownloadError(f"{name}: soubor neexistuje nebo byl smazán")
+    if not link:
+        link = _fs_free(task, op, final, page)
+        if link:
+            task.log.emit(f"{name}: stahuji zdarma (pomalu)\n")
+    if link:
+        info = _is_file(op, link)
+        if info:
+            return Plan("http", url=info["url"], opener=op, filename=safe_name(info["name"]) or None,
+                        title=title or info["name"], conns=None if logged else 1)
+    # diagnostika do výpisu – pomůže, když Fastshare změní web
+    cands = sorted(set(re.findall(r'(?:href|action|src)=["\']([^"\']{4,160})', page)))
+    task.log.emit(f"{name}: stránka {final} ({len(page)} znaků), přihlášen: {'ano' if logged else 'ne'}\n"
+                  f"  odkazy na stránce: {', '.join(c for c in cands if not c.endswith(('.css', '.png', '.svg', '.ico')))[:1500]}\n")
+    if re.search(r"captcha|securimage|recaptcha", page, re.I):
+        raise DownloadError(f"{name}: stažení zdarma vyžaduje opsat kód (captcha). {HINT}")
+    if logged and re.search(r"kredit|credit|dobít|nemáte dostatek", page, re.I):
+        raise DownloadError(f"{name}: na účtu není dost kreditu, nebo odkaz ke stažení nenalezen")
+    raise DownloadError(f"{name}: odkaz ke stažení nenalezen – pošlete prosím Výpis stahování. "
+                        + ("" if logged else HINT))
 
 
 # ------------------------------------------------------------------ Datoid (API)
@@ -351,7 +436,7 @@ def page_info(url, acc):
 
 # název, domény, resolver, barva, klíč účtu
 EXTRA = [
-    ("Fastshare", ["fastshare.cz", "fastshare.live"], resolve_fastshare, "#e94e1b", "fastshare"),
+    ("Fastshare", FS_DOMAINS, resolve_fastshare, "#e94e1b", "fastshare"),
     ("Datoid", ["datoid.cz", "datoid.sk"], resolve_datoid, "#00a0e3", "datoid"),
     ("Hellspy", ["hellspy.cz", "hellspy.sk", "hellspy.to", "hellspy.com"], resolve_hellspy, "#c0392b", "hellspy"),
     ("Sdílej", ["sdilej.cz"], resolve_sdilej, "#27ae60", "sdilej"),
