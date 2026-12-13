@@ -165,8 +165,16 @@ def _scrape(task, url, name, key, login_urls, patterns, free_hint, special=None,
         if info:
             return Plan("http", url=info["url"], opener=op, filename=safe_name(info["name"]) or None,
                         title=title or info["name"], conns=None if logged else conns_free)
-    if re.search(r"captcha|recaptcha|hcaptcha|g-recaptcha", page, re.I):
-        raise DownloadError(f"{name}: stažení zdarma vyžaduje opsat kód (captcha). {free_hint}")
+    if not re.search(r"g-recaptcha|hcaptcha|recaptcha/api", page, re.I):
+        link = free_download(task, op, final, page, name, patterns, title)
+        if link:
+            info = _is_file(op, link)
+            if info:
+                task.log.emit(f"{name}: stahuji zdarma\n")
+                return Plan("http", url=info["url"], opener=op, filename=safe_name(info["name"]) or None,
+                            title=title or info["name"], conns=conns_free)
+    if re.search(r"g-recaptcha|hcaptcha|recaptcha/api", page, re.I):
+        raise DownloadError(f"{name}: stažení zdarma chce „Nejsem robot“ (reCAPTCHA), to zatím neumím. {free_hint}")
     if not logged:
         raise DownloadError(f"{name}: bez přihlášení stáhnout nelze. {free_hint}")
     if re.search(r"kredit|credit|dobít|nemáte dostatek|nedostatek", page, re.I):
@@ -202,42 +210,84 @@ def _fs_login(op, user, pw):
     return False
 
 
-def _fs_free(task, op, final, page):
-    """Stažení zdarma: formulář bez captchy (pomalé)."""
+CAPTCHA_IMG = re.compile(r'<img\b[^>]*\bsrc=["\']([^"\']*(?:captcha|securimage|kod|code|antispam|verif)[^"\']*)', re.I)
+CAPTCHA_FIELD = re.compile(r"captcha|code|kod|secur|antispam|answer|overeni|verif", re.I)
+
+
+def _forms(page):
     for fm in re.finditer(r"<form\b([^>]*)>(.*?)</form>", page, re.I | re.S):
-        attrs, body = fm.group(1), fm.group(2)
-        act = re.search(r'action=["\']([^"\']*)', attrs, re.I)
-        act = html.unescape(act.group(1)) if act else ""
-        if not re.search(r"free|zdarma|download|stahn|dwn", act + body, re.I) or re.search(r'type=["\']?password', body, re.I):
+        yield fm.group(1), fm.group(2)
+
+
+def _inputs(body):
+    out = []
+    for inp in re.finditer(r"<input\b[^>]*>", body, re.I):
+        tag = inp.group(0)
+        nm = re.search(r'name=["\']([^"\']+)', tag, re.I)
+        if not nm:
             continue
-        if re.search(r"captcha|securimage", body, re.I):
-            continue
-        data = {}
-        for inp in re.finditer(r"<input\b[^>]*>", body, re.I):
-            nm = re.search(r'name=["\']([^"\']+)', inp.group(0), re.I)
-            vl = re.search(r'value=["\']([^"\']*)', inp.group(0), re.I)
-            if nm:
-                data[html.unescape(nm.group(1))] = html.unescape(vl.group(1)) if vl else ""
-        target = urllib.parse.urljoin(final, act or final)
-        post = re.search(r'method=["\']?post', attrs, re.I)
-        try:
-            if post:
-                req = urllib.request.Request(target, data=urllib.parse.urlencode(data).encode(),
-                                             headers={"Referer": final})
-            else:
-                req = urllib.request.Request(target + ("&" if "?" in target else "?") + urllib.parse.urlencode(data),
-                                             headers={"Referer": final})
-            with op.open(req, timeout=30) as r:
-                ctype = (r.headers.get("Content-Type") or "").lower()
-                if "text/html" not in ctype:
-                    return r.geturl()
-                after = r.read().decode("utf-8", "replace")
-                link = _find_link(after, r.geturl(), FS_LINKS)
-                if link:
-                    return link
-        except Exception as e:
-            task.log.emit(f"Fastshare zdarma: {e}\n")
-    return None
+        tp = (re.search(r'type=["\']?(\w+)', tag, re.I) or [None, "text"])[1].lower()
+        vl = re.search(r'value=["\']([^"\']*)', tag, re.I)
+        out.append((html.unescape(nm.group(1)), tp, html.unescape(vl.group(1)) if vl else ""))
+    return out
+
+
+def free_download(task, op, final, page, name, patterns, title=""):
+    """Stažení zdarma přes formulář na stránce. Je-li v něm obrázkový kód (captcha),
+    ukáže ho uživateli k opsání (až 3 pokusy). Vrací přímý odkaz na soubor, nebo None."""
+    for attempt in range(3):
+        target = None
+        for attrs, body in _forms(page):
+            act = re.search(r'action=["\']([^"\']*)', attrs, re.I)
+            act = html.unescape(act.group(1)) if act else ""
+            if re.search(r'type=["\']?password', body, re.I) or re.search(r"login|prihlas|search|hledat", act, re.I):
+                continue
+            img = CAPTCHA_IMG.search(body)
+            if not re.search(r"free|zdarma|download|stahn|dwn|slow|pomal", act + body, re.I) and not img:
+                continue
+            data, cap_field = {}, None
+            for nm, tp, vl in _inputs(body):
+                if tp in ("checkbox", "radio") and not vl:
+                    continue
+                if tp in ("text", "number", "tel") and (CAPTCHA_FIELD.search(nm) or (img and not cap_field)):
+                    cap_field = nm
+                    continue
+                data[nm] = vl
+            if img:
+                if task is None or not hasattr(task, "ask_captcha"):
+                    return None
+                src = urllib.parse.urljoin(final, html.unescape(img.group(1)))
+                try:
+                    _u, _h, raw = http_get(op, src, headers={"Referer": final})
+                except Exception as e:
+                    raise DownloadError(f"{name}: obrázek s kódem se nepodařilo načíst ({e})")
+                code = task.ask_captcha(raw, name, title)
+                if not code:
+                    raise DownloadError(f"{name}: opsání kódu zrušeno")
+                data[cap_field or "captcha"] = code.strip()
+            target = urllib.parse.urljoin(final, act or final)
+            post = re.search(r'method=["\']?post', attrs, re.I)
+            break
+        if not target:
+            return None
+        enc = urllib.parse.urlencode(data)
+        req = (urllib.request.Request(target, data=enc.encode(), headers={"Referer": final}) if post else
+               urllib.request.Request(target + ("&" if "?" in target else "?") + enc, headers={"Referer": final}))
+        with op.open(req, timeout=30) as r:
+            if "text/html" not in (r.headers.get("Content-Type") or "").lower():
+                return r.geturl()
+            final, page = r.geturl(), r.read().decode("utf-8", "replace")
+        link = _find_link(page, final, patterns)
+        if link:
+            return link
+        if CAPTCHA_IMG.search(page):
+            task.log.emit(f"{name}: kód nebyl správně, zkuste znovu\n")
+            continue                        # špatně opsaný kód → nový obrázek
+        m = re.search(r"(?:počkejte|čekejte|wait)[^0-9]{0,40}(\d+)\s*(s|sek|min)", page, re.I)
+        if m:
+            raise DownloadError(f"{name}: zdarma lze stahovat znovu až za {m.group(1)} {m.group(2)}")
+        return None
+    raise DownloadError(f"{name}: kód se 3× nepodařilo opsat správně")
 
 
 def resolve_fastshare(task, url):
@@ -262,7 +312,7 @@ def resolve_fastshare(task, url):
     if not link and _gone(page):
         raise DownloadError(f"{name}: soubor neexistuje nebo byl smazán")
     if not link:
-        link = _fs_free(task, op, final, page)
+        link = free_download(task, op, final, page, name, FS_LINKS, title)
         if link:
             task.log.emit(f"{name}: stahuji zdarma (pomalu)\n")
     if link:
@@ -274,8 +324,8 @@ def resolve_fastshare(task, url):
     cands = sorted(set(re.findall(r'(?:href|action|src)=["\']([^"\']{4,160})', page)))
     task.log.emit(f"{name}: stránka {final} ({len(page)} znaků), přihlášen: {'ano' if logged else 'ne'}\n"
                   f"  odkazy na stránce: {', '.join(c for c in cands if not c.endswith(('.css', '.png', '.svg', '.ico')))[:1500]}\n")
-    if re.search(r"captcha|securimage|recaptcha", page, re.I):
-        raise DownloadError(f"{name}: stažení zdarma vyžaduje opsat kód (captcha). {HINT}")
+    if re.search(r"g-recaptcha|hcaptcha|recaptcha/api", page, re.I):
+        raise DownloadError(f"{name}: stažení zdarma chce „Nejsem robot“ (reCAPTCHA), to zatím neumím. {HINT}")
     if logged and re.search(r"kredit|credit|dobít|nemáte dostatek", page, re.I):
         raise DownloadError(f"{name}: na účtu není dost kreditu, nebo odkaz ke stažení nenalezen")
     raise DownloadError(f"{name}: odkaz ke stažení nenalezen – pošlete prosím Výpis stahování. "

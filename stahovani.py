@@ -495,6 +495,7 @@ class Task(QThread):
     log = pyqtSignal(str)
     finished_item = pyqtSignal(int, str, str)          # id, výsledek, zpráva
     details = pyqtSignal(int, dict)                    # id, podrobnosti (torrent: peery, soubory…)
+    captcha = pyqtSignal(int, bytes, str, str)         # id, obrázek, hosting, název souboru
 
     def __init__(self, item, env, parent=None):
         super().__init__(parent)
@@ -508,10 +509,36 @@ class Task(QThread):
         self._stop = False
         self._last_emit = 0
         self.saved_path = None
+        self._cap_event = threading.Event()
+        self._cap_answer = None
+
+    # --- captcha: obrázek ukáže hlavní okno, uživatel kód opíše
+    def ask_captcha(self, image, hoster, name=""):
+        """Zablokuje vlákno, dokud uživatel kód neopíše (vrací text), nebo nezruší (None)."""
+        self._cap_event.clear()
+        self._cap_answer = None
+        self.status.emit(self.iid, "Čeká na kód")
+        self.captcha.emit(self.iid, bytes(image), hoster, name)
+        waited = 0
+        while not self._cap_event.wait(0.3):
+            waited += 0.3
+            if self._stop:
+                raise Stopped()
+            if waited > 900:
+                raise DownloadError(f"{hoster}: kód z obrázku nebyl opsán včas")
+        if self._stop:
+            raise Stopped()
+        self.status.emit(self.iid, "Zjišťuji…")
+        return self._cap_answer
+
+    def captcha_answer(self, text):
+        self._cap_answer = text
+        self._cap_event.set()
 
     # --- ovládání
     def stop(self):
         self._stop = True
+        self._cap_event.set()
         p = self.proc
         if p and p.poll() is None:
             try:

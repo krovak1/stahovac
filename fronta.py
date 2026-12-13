@@ -22,8 +22,8 @@ import stahovani as S
 import torrenty as TT
 from vzhled import icon_pixmap, icon, Toggle
 
-ACTIVE = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Seeduje")
-DOWNLOADING = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…")
+ACTIVE = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Seeduje", "Čeká na kód")
+DOWNLOADING = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Čeká na kód")
 SHOWN = {"Čeká": "Ve frontě", "Hotovo": "Dokončeno", "Pozastaveno": "Zastaveno", "Hledám peery…": "Hledá peery"}
 
 # stav → (ikona, barva-klíč)
@@ -31,7 +31,7 @@ STATE_ICON = {
     "Stahuje": ("down", "ok"), "Zjišťuji…": ("down", "info"), "Hledám peery…": ("down", "warn"),
     "Zpracovává": ("refresh", "info"), "Rozbaluje": ("box", "info"), "Seeduje": ("up", "info"),
     "Hotovo": ("checkc", "accent2"), "Čeká": ("clock", "muted"), "Pozastaveno": ("pause", "muted"),
-    "Zastaveno": ("pause", "muted"), "Chyba": ("alert", "danger"),
+    "Zastaveno": ("pause", "muted"), "Chyba": ("alert", "danger"), "Čeká na kód": ("key", "warn"),
 }
 
 

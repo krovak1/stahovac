@@ -39,7 +39,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.7"
 
 # ------------------------------------------------------------------ cesty
 
@@ -881,7 +881,7 @@ def parse_speed(s):
     return float(m.group(1)) * {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}[m.group(2)]
 
 
-ACTIVE = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Seeduje")
+ACTIVE = ("Zjišťuji…", "Stahuje", "Zpracovává", "Rozbaluje", "Hledám peery…", "Seeduje", "Čeká na kód")
 
 
 class SpeedGraph(QWidget):
@@ -2050,6 +2050,7 @@ class MainWindow(QMainWindow):
         t.titled.connect(self.on_titled)
         t.status.connect(self.on_status)
         t.log.connect(self.log)
+        t.captcha.connect(self.on_captcha)
         t.details.connect(self.on_details)
         t.finished_item.connect(self.on_done_wrap)
         self.tasks[it["id"]] = t
@@ -2611,7 +2612,7 @@ class MainWindow(QMainWindow):
         return {"Hotovo": t["ok"], "Chyba": t["err"], "Zastaveno": t["warn"], "Pozastaveno": t["warn"],
                 "Stahuje": t["accent"], "Zpracovává": t["accent"], "Rozbaluje": t["accent"],
                 "Zjišťuji…": t["accent"], "Hledám peery…": t["accent"],
-                "Seeduje": t["ok"]}.get(st, t["sub"])
+                "Seeduje": t["ok"], "Čeká na kód": t["warn"]}.get(st, t["sub"])
 
     def tooltip(self, it):
         tip = it["url"]
@@ -2775,7 +2776,54 @@ class MainWindow(QMainWindow):
             self.update_row(iid)
             self.update_count()
 
+    # ---------------------------------------------------------------- captcha (ruční opsání kódu)
+    def on_captcha(self, iid, image, hoster, name):
+        if not hasattr(self, "_cap_queue"):
+            self._cap_queue, self._cap_dlg = [], None
+        self._cap_queue.append((iid, image, hoster, name))
+        if iid in self.by_id:
+            self.by_id[iid]["status"] = "Čeká na kód"
+            self.update_row(iid)
+        self.notify("Opište kód", f"{hoster} chce opsat kód z obrázku, aby mohl stahovat zdarma.")
+        self.show_next_captcha()
+
+    def show_next_captcha(self):
+        from captcha import CaptchaDialog
+        if self._cap_dlg is not None or not self._cap_queue:
+            return
+        iid, image, hoster, name = self._cap_queue.pop(0)
+        if iid not in self.tasks:
+            return self.show_next_captcha()
+        d = CaptchaDialog(self, iid, image, hoster, name, len(self._cap_queue))
+        d.answered.connect(self.on_captcha_answer)
+        self._cap_dlg = d
+        if self.isMinimized() or not self.isVisible():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        d.show()
+        d.raise_()
+        d.activateWindow()
+
+    def on_captcha_answer(self, iid, text):
+        t = self.tasks.get(iid)
+        if t is not None:
+            t.captcha_answer(text)
+        d, self._cap_dlg = self._cap_dlg, None
+        if d is not None:
+            d.deleteLater()
+        self.show_next_captcha()
+
+    def close_captcha_for(self, iid):
+        q = getattr(self, "_cap_queue", None)
+        if q is None:
+            return
+        self._cap_queue = [x for x in q if x[0] != iid]
+        if self._cap_dlg is not None and self._cap_dlg.iid == iid:
+            self._cap_dlg.close()
+
     def on_done(self, iid, res, msg):
+        self.close_captcha_for(iid)
         V.retire_thread(self.tasks.pop(iid, None))
         it = self.by_id.get(iid)
         if it and it in self.items:
