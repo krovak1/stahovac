@@ -33,6 +33,7 @@ import zipfile
 from PyQt6.QtCore import QThread, pyqtSignal
 
 import torrenty as T
+import ct_resolver as CT
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")
 CHUNK = 256 * 1024
@@ -650,10 +651,19 @@ class Task(QThread):
         base = self.tools.get("ytdlp")
         if not base:
             raise DownloadError("yt-dlp není nainstalovaný (pip install -U yt-dlp)")
+        self._ct_title = None
+        if CT.is_ct(self.url):
+            try:
+                self.log.emit("ČT: obcházím yt-dlp extraktor (stream API)\n")
+                self.url, self._ct_title = CT.resolve(self.url, self.log.emit)
+            except CT.CTError as e:
+                raise DownloadError(str(e))
         self.titled.emit(self.iid, "", "Video")
         args = self.env["ytdlp_args"](self.url, self.opts, self.account(self.url) or {})
         self.generic = generic
         cmd = base + args
+        if self._ct_title:
+            cmd += ["-o", safe_name(self._ct_title) + ".%(ext)s"]
         self.log.emit(f"\n━━━ {self.url}\n$ {self.env['masked'](cmd)}\n")
         return Plan("process", cmd=cmd, parser="ytdlp", extractable=False)
 
