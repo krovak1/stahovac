@@ -39,7 +39,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.7"
+APP_VERSION = "3.7.1"
 
 # ------------------------------------------------------------------ cesty
 
@@ -119,7 +119,7 @@ BUILTIN = [
     ("webshare", "Webshare.cz", ["webshare.cz"], "#f39c12",
      "Bez účtu stahuje Webshare pomalu a s omezením. Přihlášení (zvlášť VIP) zrychlí "
      "stahování. Zadejte uživatelské jméno nebo e-mail a heslo z webshare.cz."),
-    ("fastshare", "Fastshare.cz", ["fastshare.cz", "fastshare.cloud", "fastshare.live", "fastshare.sk",
+    ("fastshare", "Fastshare", ["fastshare.cz", "fastshare.cloud", "fastshare.live", "fastshare.sk",
                                    "fastshare.eu"], "#e94e1b",
      "Fastshare: zadejte jméno a heslo, nebo zvolte „Cookies z prohlížeče“ (stačí být na fastshare.cz "
      "přihlášený ve Firefoxu) – to je nejspolehlivější. Stahování z kreditu."),
@@ -538,10 +538,15 @@ def load_sites():
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
-            return data.get("sites", []), data.get("yt_dlp", "?")
+            return hoster_sites() + data.get("sites", []), data.get("yt_dlp", "?")
         except Exception:
             continue
-    return [], "?"
+    return hoster_sites(), "?"
+
+
+def hoster_sites():
+    """Souborové hostingy, které Stahovač umí sám (nejsou v seznamu yt-dlp)."""
+    return [{"name": f"{n} (hosting)", "domains": list(ds), "login": True} for n, ds, _f, _c in S.HOSTERS]
 
 
 class SitesDialog(QDialog):
@@ -2414,7 +2419,8 @@ class MainWindow(QMainWindow):
                 head("Hostingy")
             self.acc_lay.addWidget(row(name, color, self.acc_state(self.cfg["accounts"][i]),
                                        lambda _c=False, i=i, note=note: self.edit_builtin(i, note),
-                                       "video" if key in SHORT_TV else "box", notes.get(key, "")))
+                                       "video" if key in SHORT_TV else "box",
+                                       " · ".join(x for x in (notes.get(key, ""), ", ".join(_d[:3])) if x)))
         if self.cfg["custom"]:
             head("Další weby")
             for i, acc in enumerate(self.cfg["custom"]):
