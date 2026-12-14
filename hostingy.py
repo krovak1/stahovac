@@ -25,9 +25,46 @@ _lock = threading.Lock()
 
 # ------------------------------------------------------------------ pomocné
 
+class DirectFile(Exception):
+    """Adresa místo stránky rovnou vrací soubor (typicky přihlášený / premium účet)."""
+    def __init__(self, url, headers, opener):
+        super().__init__(url)
+        self.url, self.headers, self.opener = url, headers, opener
+
+
 def _page(op, url, data=None, headers=None):
-    final, h, body = http_get(op, url, data=data, headers=headers)
-    return final, h, body.decode("utf-8", "replace")
+    """Načte HTML stránku. Když adresa vrátí soubor, nestahuje ho, ale vyhodí DirectFile."""
+    if isinstance(data, dict):
+        data = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    with op.open(req, timeout=30) as r:
+        h = r.headers
+        ctype = (h.get("Content-Type") or "").split(";")[0].strip().lower()
+        attach = "attachment" in (h.get("Content-Disposition") or "").lower()
+        if attach or (ctype and not ctype.startswith(("text/", "application/xhtml", "application/json",
+                                                      "application/javascript"))):
+            if data is None:
+                raise DirectFile(r.geturl(), h, op)
+        body = r.read(4 * 1024 * 1024)          # stránka nikdy nemá víc než pár MB
+        return r.geturl(), h, body.decode("utf-8", "replace")
+
+
+def _direct_plan(e, title=""):
+    name = S.filename_from(e.headers, e.url)
+    return Plan("http", url=e.url, opener=e.opener, filename=safe_name(name) if name else None,
+                title=title or name)
+
+
+def direct_ok(fn):
+    """Resolver: když hosting místo stránky rovnou pošle soubor, stáhne se přímo."""
+    def wrap(task, url):
+        try:
+            return fn(task, url)
+        except DirectFile as e:
+            task.log.emit(f"přímé stažení: {e.url}\n")
+            return _direct_plan(e)
+    wrap.__name__ = fn.__name__
+    return wrap
 
 
 def _acc(task, key):
@@ -290,6 +327,7 @@ def free_download(task, op, final, page, name, patterns, title=""):
     raise DownloadError(f"{name}: kód se 3× nepodařilo opsat správně")
 
 
+@direct_ok
 def resolve_fastshare(task, url):
     name = "Fastshare"
     op, logged = session(task, "fastshare", ["https://fastshare.cz/login", "https://fastshare.cz/"], special=_fs_login)
@@ -303,6 +341,8 @@ def resolve_fastshare(task, url):
             final, _h, page = _page(op, t)
             if _find_link(page, final, FS_LINKS) or not _gone(page):
                 break
+        except DirectFile:
+            raise
         except Exception as e:
             task.log.emit(f"{name}: {t} – {e}\n")
     if not page:
@@ -334,6 +374,7 @@ def resolve_fastshare(task, url):
 
 # ------------------------------------------------------------------ Datoid (API)
 
+@direct_ok
 def resolve_datoid(task, url):
     acc = _acc(task, "datoid")
     op = make_opener()
@@ -360,6 +401,7 @@ def resolve_datoid(task, url):
 
 # ------------------------------------------------------------------ Hellspy, Sdílej
 
+@direct_ok
 def resolve_hellspy(task, url):
     return _scrape(task, url, "Hellspy", "hellspy", ["https://www.hellspy.to/", "https://www.hellspy.cz/"],
                    [r'["\'](https?://[^"\'\s<>]*/download/[^"\'\s<>]+)', r'href=["\']([^"\']*\?download=[^"\']*)',
@@ -367,6 +409,7 @@ def resolve_hellspy(task, url):
                    HINT)
 
 
+@direct_ok
 def resolve_sdilej(task, url):
     return _scrape(task, url, "Sdílej", "sdilej", ["https://sdilej.cz/prihlaseni/", "https://sdilej.cz/"],
                    [r'href=["\'](https?://[^"\']*sdilej\.cz/(?:free|premium)?/?download[^"\']*)',
@@ -377,6 +420,7 @@ def resolve_sdilej(task, url):
 
 # ------------------------------------------------------------------ Prehraj.to
 
+@direct_ok
 def resolve_prehrajto(task, url):
     op, logged = session(task, "prehrajto", ["https://prehraj.to/"])
     final, _h, page = _page(op, url)
@@ -405,6 +449,7 @@ def resolve_prehrajto(task, url):
 _rg_tokens = {}
 
 
+@direct_ok
 def resolve_rapidgator(task, url):
     m = re.search(r"/file/([0-9a-f]{20,})", url)
     if not m:
@@ -442,6 +487,7 @@ def resolve_rapidgator(task, url):
 
 # ------------------------------------------------------------------ 1fichier
 
+@direct_ok
 def resolve_1fichier(task, url):
     acc = _acc(task, "1fichier")
     key = acc.get("password") if acc.get("mode") == "password" else ""
@@ -478,7 +524,12 @@ def resolve_1fichier(task, url):
 def page_info(url, acc):
     """Název a velikost ze stránky souboru, bez generování odkazu ke stažení."""
     op = make_opener(acc, acc.get("cookiefile") if acc.get("mode") == "file" else None)
-    _f, _h, page = _page(op, url)
+    try:
+        _f, _h, page = _page(op, url)
+    except DirectFile as e:
+        size = e.headers.get("Content-Length")
+        return {"name": S.filename_from(e.headers, e.url), "size": int(size) if size and size.isdigit() else 0,
+                "status": "Dostupné"}
     if _gone(page):
         return {"status": "Nedostupné", "msg": "soubor smazán"}
     return {"name": _title(page), "size": _size(page), "status": "Dostupné"}
