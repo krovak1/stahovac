@@ -34,12 +34,14 @@ import fronta as F
 import sberac as SB
 from uloziste import StorageDialog
 from schranka import ClipboardWatcher
+import statistiky as ST
+import statistika as STP
 import vzhled as V
 from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, NavButton, SettingRow,
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.7.2"
+APP_VERSION = "3.8.0"
 
 # ------------------------------------------------------------------ cesty
 
@@ -75,6 +77,7 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 QUEUE_PATH = os.path.join(CONFIG_DIR, "fronta.json")
 COLLECT_PATH = os.path.join(CONFIG_DIR, "sberac.json")
 P_QUEUE, P_COLLECT, P_ACC, P_SET = range(4)
+P_STATS = 4
 LEGACY_CONFIG = os.path.join(os.path.expanduser("~"), ".prima_downloader.json")
 
 
@@ -192,7 +195,8 @@ def load_config():
         cfg["theme"] = data.get("theme", cfg["theme"])
         cfg["show_log"] = data.get("show_log", False)
         for k in ("parallel", "auto_start", "watch_clipboard", "clip_supported", "notify", "paste_target",
-                  "collector_check", "hidden_cols", "col_widths", "split_v", "setup_done"):
+                  "collector_check", "hidden_cols", "col_widths", "split_v", "setup_done",
+                  "seq_torrents", "seq_pieces", "limit_ul", "sort", "stats"):
             if k in data:
                 cfg[k] = data[k]
         if not data.get("clip_v2"):
@@ -327,8 +331,9 @@ def build_args(url, o, acc):
         args.append("--embed-thumbnail")
     if o["meta"]:
         args.append("--embed-metadata")
-    if o["rate"].strip():
-        args += ["-r", o["rate"].strip()]
+    lim = S.limit_bytes("dl")               # globální limit stahování (Nastavení → Limit stahování)
+    if lim:
+        args += ["-r", str(lim)]
     if o["extra"].strip():
         args += shlex.split(o["extra"], posix=(os.name != "nt"))
     return args + ["--", url]
@@ -970,6 +975,7 @@ class MainWindow(QMainWindow):
         self.apply_theme()
         self.load_opts()
         self.load_queue()
+        ST.install(self)
         self.clipw = ClipboardWatcher(self)
         self.clipw.changed.connect(self.on_clipboard)
         self.clipw.info.connect(self.log)
@@ -1018,6 +1024,7 @@ class MainWindow(QMainWindow):
             "about": act("O programu", self.about, None, "info"),
             "quit": act("Ukončit", self.quit_app, "Ctrl+Q", "power"),
             "find": act("Hledat ve frontě", lambda: (self.go(0), self.e_search.setFocus()), "Ctrl+F", "search"),
+            "stats": act("Statistiky přenosu…", self.show_stats, None, "layers"),
         }
         # Ctrl+V v okně = přidat odkazy ze schránky (v textových polích zůstává normální vkládání)
         self.a["paste"].setShortcuts([QKeySequence(QKeySequence.StandardKey.Paste), QKeySequence("Ctrl+Shift+V"),
@@ -1033,6 +1040,12 @@ class MainWindow(QMainWindow):
         self.act_auto.setChecked(self.cfg.get("auto_start", False))
         self.act_auto.toggled.connect(self.toggle_auto)
         self.addAction(self.act_auto)
+        self.shutdown_after = False
+        self.act_shutdown = QAction("Vypnout počítač po dokončení stahování", self)
+        self.act_shutdown.setCheckable(True)
+        self.act_shutdown.setChecked(False)
+        self.act_shutdown.toggled.connect(self.toggle_shutdown)
+        self.addAction(self.act_shutdown)
 
     def build_more_menu(self):
         m = self.more_menu
@@ -1052,6 +1065,7 @@ class MainWindow(QMainWindow):
         sec.setEnabled(False)
         m.addAction(self.act_clip)
         m.addAction(self.act_auto)
+        m.addAction(self.act_shutdown)
         m.addSeparator()
         for key in ("startall", "stopall", "cleardone", "clearall"):
             add(key)
@@ -1060,6 +1074,7 @@ class MainWindow(QMainWindow):
         self.m_login = lm
         self.rebuild_login_menu()
         add("log")
+        add("stats")
         m.addSeparator()
         for key in ("sites", "ytupd", "about", None, "quit"):
             if key is None:
@@ -1075,6 +1090,40 @@ class MainWindow(QMainWindow):
             self.ch_auto.blockSignals(False)
         save_config(self.cfg)
         self.toast("Stahování se spustí hned po přidání" if on else "Po přidání se stahování nespouští")
+
+    def toggle_shutdown(self, on):
+        self.shutdown_after = on
+        if hasattr(self, "ch_shutdown") and self.ch_shutdown.isChecked() != on:
+            self.ch_shutdown.blockSignals(True)
+            self.ch_shutdown.setChecked(on)
+            self.ch_shutdown.blockSignals(False)
+        if not getattr(self, "_quiet_toggle", False):
+            self.toast("Po dokončení stahování se počítač vypne" if on
+                       else "Vypnutí počítače po dokončení stahování je vypnuté")
+
+    def show_stats(self):
+        self.go(P_STATS)
+
+    def set_seq_torrents(self, on):
+        self.cfg["seq_torrents"] = bool(on)
+        save_config(self.cfg)
+        self.toast("Torrenty se stahují postupně" if on else "Torrenty se stahují souběžně")
+        if on is False and self.running:
+            self.pump()
+
+    def set_seq_pieces(self, on):
+        self.cfg["seq_pieces"] = bool(on)
+        S.SEQ["pieces"] = bool(on)
+        save_config(self.cfg)
+        self.toast("Kusy torrentů se stahují souvisle" if on else "Kusy torrentů se stahují v běžném pořadí")
+
+    def torrent_busy(self):
+        """Stahuje se právě nějaký torrent (seedování se nepočítá)?"""
+        for i in list(self.tasks):
+            it = self.by_id.get(i)
+            if it and it["status"] != "Seeduje" and self.source_kind(it) == "torrent":
+                return True
+        return False
 
     def open_log(self):
         self.logwin.show()
@@ -1099,6 +1148,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.collector)
         self.pages.addWidget(self.build_accounts_page())
         self.pages.addWidget(self.build_settings_page())
+        self.stats_page = STP.StatsPage(self)
+        self.pages.addWidget(self.stats_page)
         h.addWidget(self.pages, 1)
 
     def build_sidebar(self):
@@ -1125,7 +1176,8 @@ class MainWindow(QMainWindow):
         v.addSpacing(18)
         self.nav = []
         for i, (text, ic) in enumerate((("Stahování", "download"), ("Sběrač odkazů", "link"),
-                                        ("Účty a přihlášení", "key"), ("Nastavení", "settings"))):
+                                        ("Účty a přihlášení", "key"), ("Nastavení", "settings"),
+                                        ("Statistika", "chart"))):
             b = NavButton(text, ic, self.theme)
             b.clicked.connect(lambda _c, i=i: self.go(i))
             self.nav.append(b)
@@ -1270,6 +1322,14 @@ class MainWindow(QMainWindow):
         hh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         hh.customContextMenuRequested.connect(self.header_menu)
         hh.setStretchLastSection(False)
+        # řazení kliknutím na hlavičku (název, velikost, průběh…); třetí kliknutí vrátí pořadí fronty
+        hh.setSectionsClickable(True)
+        if hasattr(hh, "setSortIndicatorClearable"):
+            hh.setSortIndicatorClearable(True)
+        sc, sd = (list(self.cfg.get("sort") or [-1, 0]) + [0, 0])[:2]
+        hh.setSortIndicator(sc if isinstance(sc, int) and 0 <= sc < len(F.QueueModel.COLS) else -1,
+                            Qt.SortOrder.DescendingOrder if sd else Qt.SortOrder.AscendingOrder)
+        self.table.setSortingEnabled(True)
         for i, (_n, w) in enumerate(F.QueueModel.COLS):
             self.table.setColumnWidth(i, w)
         hh.setMinimumSectionSize(36)
@@ -1314,6 +1374,11 @@ class MainWindow(QMainWindow):
         self.lbl_clip = QLabel("")
         self.lbl_clip.setObjectName("hint")
         sl.addWidget(self.lbl_clip)
+        self.btn_totals = QToolButton()
+        self.btn_totals.setObjectName("flat")
+        self.btn_totals.setToolTip("Statistiky přenosu – celkově staženo, odesláno a poměr sdílení")
+        self.btn_totals.clicked.connect(self.show_stats)
+        sl.addWidget(self.btn_totals)
         self.graph = SpeedGraph(self)
         self.graph.setFixedSize(180, 30)
         sl.addWidget(self.graph)
@@ -1382,6 +1447,9 @@ class MainWindow(QMainWindow):
         self.cfg["col_widths"] = {str(i): self.table.columnWidth(i) for i in range(len(F.QueueModel.COLS))
                                   if not self.table.isColumnHidden(i)}
         self.cfg["split_v"] = self.right_split.sizes()
+        hh = self.table.horizontalHeader()
+        self.cfg["sort"] = [hh.sortIndicatorSection(),
+                            1 if hh.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder else 0]
 
     # ================================================================ stránka Nastavení
     def build_settings_page(self):
@@ -1456,10 +1524,13 @@ class MainWindow(QMainWindow):
         self.sp_parallel.valueChanged.connect(lambda v: (self.cfg.__setitem__("parallel", v), self.pump()))
         row(g, "Souběžná stahování", "Kolik položek se stahuje najednou (seedování se nepočítá).",
             self.sp_parallel, "layers")
-        self.e_rate = QLineEdit()
-        self.e_rate.setPlaceholderText("bez omezení, např. 5M")
-        self.e_rate.setFixedWidth(170)
-        row(g, "Limit rychlosti", "Pro každé stahování zvlášť.", self.e_rate, "bolt")
+        self.e_rate = ST.RateEdit()
+        row(g, "Limit stahování", "Šipkami nebo číslem zvolte nejvyšší rychlost stahování; 0 je bez omezení. "
+            "Dělí se mezi běžící stahování. Platí hned; u videí (yt-dlp) a souborů přes aria2c až po jejich "
+            "novém spuštění.", self.e_rate, "bolt")
+        self.e_ul_rate = ST.RateEdit()
+        row(g, "Limit odesílání", "Nejvyšší rychlost odesílání při seedování torrentů; 0 je bez omezení. "
+            "Platí hned.", self.e_ul_rate, "up")
         self.ch_clip = tg(self.cfg.get("watch_clipboard", True))
         self.ch_clip.toggled.connect(self.act_clip.setChecked)
         row(g, "Automaticky přidávat ze schránky", "Odkaz zkopírovaný v prohlížeči (Ctrl+C) se přidá do fronty "
@@ -1484,6 +1555,15 @@ class MainWindow(QMainWindow):
         self.ch_notify = tg(self.cfg.get("notify", True))
         self.ch_notify.toggled.connect(lambda v: self.cfg.__setitem__("notify", v))
         row(g, "Oznámení", "Upozornit po dokončení stahování.", self.ch_notify, "info")
+        self.ch_shutdown = tg(False)
+        self.ch_shutdown.toggled.connect(self.act_shutdown.setChecked)
+        row(g, "Vypnout počítač po dokončení stahování",
+            "Jednorázově – po doběhnutí celé fronty se zobrazí 60s odpočet (jde zrušit) a počítač se vypne. "
+            "Ve výchozím stavu vypnuto.", self.ch_shutdown, "power")
+        b_stats = QPushButton("Zobrazit…")
+        b_stats.clicked.connect(self.show_stats)
+        row(g, "Statistiky přenosu", "Celkově staženo a odesláno, poměr sdílení a přehled torrentů.",
+            b_stats, "layers")
 
         # --- Soubory
         g = group(left, "Soubory a hostingy")
@@ -1559,6 +1639,17 @@ class MainWindow(QMainWindow):
         self.sp_seedmin.setSuffix(" min")
         self.sp_seedmin.setMinimumWidth(110)
         row(g, "Seedovat nejdéle", "", self.sp_seedmin, "clock")
+        self.ch_seqtor = tg(self.cfg.get("seq_torrents", False))
+        self.ch_seqtor.toggled.connect(self.set_seq_torrents)
+        row(g, "Torrenty stahovat jeden po druhém",
+            "Další torrent začne, až se dokončí předchozí (seedování nevadí); ostatní stahování "
+            "běží souběžně dál.", self.ch_seqtor, "list")
+        self.ch_seqpieces = tg(self.cfg.get("seq_pieces", False))
+        self.ch_seqpieces.toggled.connect(self.set_seq_pieces)
+        row(g, "Stahovat kusy souvisle od začátku do konce",
+            "Hodí se pro přehrávání videa během stahování. aria2 striktní pořadí neumí – stahuje kusy přibližně "
+            "popořadě v okně před aktuálním místem (občas se krátce přenastaví spojení, rychlost může být o něco "
+            "nižší). Vypnutí se projeví až po novém spuštění torrentu.", self.ch_seqpieces, "down")
 
         # --- Nástroje
         g = group(right, "Nástroje")
@@ -2095,6 +2186,7 @@ class MainWindow(QMainWindow):
         if was and (self.ok or self.err):
             QApplication.alert(self)
             self.notify("Stahování dokončeno", msg)
+        ST.after_finish(self, was)
 
     def update_summary(self, force=False):
         act = [it for it in self.items if it["id"] in self.tasks]
@@ -2110,6 +2202,7 @@ class MainWindow(QMainWindow):
         self.lbl_dl.setText(f"{S.human(dl)}/s")
         self.lbl_ul.setText(f"{S.human(ul)}/s")
         if act:
+            self.model.resort_live()
             self.model.refresh_all()
             if self.details.iid is not None:
                 self.details.set_item(self.details.iid)
@@ -2318,6 +2411,8 @@ class MainWindow(QMainWindow):
             self.refresh_accounts()
         if i == P_SET:
             self.refresh_tools()
+        if i == P_STATS:
+            self.stats_page.refresh()
 
     def page_header(self, lay, title, sub):
         t = QLabel(title)
@@ -2748,6 +2843,8 @@ class MainWindow(QMainWindow):
             if busy >= limit:
                 break
             if it["status"] == "Čeká" and it["id"] not in self.tasks:
+                if self.cfg.get("seq_torrents") and self.source_kind(it) == "torrent" and self.torrent_busy():
+                    continue            # torrenty postupně – tenhle počká, až doběhne předchozí
                 self.start_item(it)
         if not self.tasks and not any(it["status"] == "Čeká" for it in self.items):
             self.finish()

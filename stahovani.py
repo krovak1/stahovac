@@ -38,6 +38,49 @@ import ct_resolver as CT
 UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")
 CHUNK = 256 * 1024
 
+# Globální limity rychlosti (nastavuje hlavní okno, platí hned). Celkový limit se dělí
+# mezi běžící úlohy; "n_dl" / "n_ul" vrací jejich počet.
+LIMITS = {"dl": "", "ul": "", "n_dl": lambda: 1, "n_ul": lambda: 1}
+
+
+# Torrenty „souvisle“: aria2 striktní pořadí kusů neumí, držíme proto okno priority těsně před
+# prvním chybějícím kusem (--bt-prioritize-piece=head=…), které se posouvá s postupem stahování.
+SEQ = {"pieces": False}
+SEQ_WINDOW = 96 << 20
+SEQ_STEP = 128 << 20
+
+
+def seq_head(bitfield_hex, num_pieces, piece_len, files, window=SEQ_WINDOW, step=SEQ_STEP):
+    """Velikost „head“ (B od začátku souboru) pro bt-prioritize-piece; None = není co řídit."""
+    if not num_pieces or not piece_len:
+        return None
+    bits = T.bitfield_bits(bitfield_hex, num_pieces)
+    try:
+        first = bits.index(False)
+    except ValueError:
+        return None                                    # všechny kusy máme
+    off = first * piece_len
+    pos, in_file = 0, off
+    for f in sorted(files, key=lambda f: f["index"]):
+        if off < pos + f["length"]:
+            in_file = off - pos
+            break
+        pos += f["length"]
+    head = in_file + window
+    return int(-(-head // step) * step)               # zaokrouhleno nahoru → méně přenastavování
+
+
+def limit_bytes(kind="dl"):
+    """Aktuální limit pro jednu úlohu v B/s (0 = bez omezení)."""
+    total = parse_rate(LIMITS.get(kind, ""))
+    if total <= 0:
+        return 0
+    try:
+        n = max(1, int(LIMITS["n_" + kind]()))
+    except Exception:
+        n = 1
+    return max(1024, total // n)
+
 
 class Stopped(Exception):
     pass
@@ -69,7 +112,7 @@ def human(n):
 
 def parse_rate(rate):
     """'5M' → bajty/s (0 = bez limitu)."""
-    m = re.fullmatch(r"\s*([\d.]+)\s*([kKmMgG]?)\w*\s*", rate or "")
+    m = re.fullmatch(r"\s*([\d.]+)\s*([kKmMgG]?)\w*(?:/s)?\s*", (rate or "").replace(",", "."))
     if not m:
         return 0
     return int(float(m.group(1)) * {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}[m.group(2).lower()])
@@ -446,7 +489,9 @@ def resolve_mega(task, url):
         raise DownloadError("Pro Mega je potřeba megatools (Fedora: sudo dnf install megatools, "
                             "Debian: sudo apt install megatools)")
     os.makedirs(task.opts["outdir"], exist_ok=True)
-    return Plan("process", cmd=[megadl, "--path", task.opts["outdir"], url], parser="mega",
+    lim = limit_bytes("dl")
+    speed = ["--limit-speed", str(max(1, lim // 1024))] if lim else []
+    return Plan("process", cmd=[megadl, "--path", task.opts["outdir"], *speed, url], parser="mega",
                 extractable=False)
 
 
@@ -658,12 +703,13 @@ class Task(QThread):
                 self.url, self._ct_title = CT.resolve(self.url, self.log.emit)
             except CT.CTError as e:
                 raise DownloadError(str(e))
-        self.titled.emit(self.iid, "", "Video")
+        self.titled.emit(self.iid, self._ct_title or "", "Video")
         args = self.env["ytdlp_args"](self.url, self.opts, self.account(self.url) or {})
         self.generic = generic
         cmd = base + args
-        if self._ct_title:
-            cmd += ["-o", safe_name(self._ct_title) + ".%(ext)s"]
+        if self._ct_title and len(cmd) >= 2 and cmd[-2] == "--":
+            # -o musí být PŘED "--" (za ním by se bral jako odkaz); jinak by soubor dostal název „get“
+            cmd[-2:-2] = ["-o", safe_name(self._ct_title).replace("%", "%%") + ".%(ext)s"]
         self.log.emit(f"\n━━━ {self.url}\n$ {self.env['masked'](cmd)}\n")
         return Plan("process", cmd=cmd, parser="ytdlp", extractable=False)
 
@@ -697,9 +743,9 @@ class Task(QThread):
             self.titled.emit(self.iid, "", "Torrent")
         else:
             cmd += ["-x", n, "-s", n, "-k", "1M", "--follow-torrent=false", "--follow-metalink=false"]
-        rate = self.opts.get("rate", "").strip()
-        if rate:
-            cmd.append(f"--max-download-limit={rate}")
+        lim = limit_bytes("dl")
+        if lim:
+            cmd.append(f"--max-download-limit={lim}")
         if plan:
             if plan.filename:
                 cmd += ["-o", plan.filename]
@@ -795,9 +841,10 @@ class Task(QThread):
             self.log.emit(f"Po stažení seeduji do poměru {ratio:.1f} nebo nejdéle {minutes} min\n")
         else:
             cmd += ["--seed-time=0"]
-        rate = self.opts.get("rate", "").strip()
-        if rate:
-            cmd.append(f"--max-download-limit={rate}")
+        cmd.append(f"--max-download-limit={limit_bytes('dl')}")
+        cmd.append(f"--max-upload-limit={limit_bytes('ul')}")
+        if SEQ.get("pieces"):
+            cmd.append(f"--bt-prioritize-piece=head={SEQ_STEP >> 20}M,tail=8M")
         cmd.append(path or src)
         self.is_torrent = True
         self.private = private
@@ -818,9 +865,9 @@ class Task(QThread):
         self.titled.emit(self.iid, name, "Úložiště")
         cmd = [rc, "copy", path, dest, "--stats", "1s", "--stats-one-line", "-v",
                "--stats-log-level", "NOTICE"]
-        rate = self.opts.get("rate", "").strip()
-        if rate:
-            cmd += ["--bwlimit", rate]
+        lim = limit_bytes("dl")
+        if lim:
+            cmd += ["--bwlimit", str(max(1, lim // 1024))]          # rclone: KiB/s
         self.log.emit(f"\n━━━ {path}\n$ {' '.join(cmd)}\n")
         if not is_dir:
             self.saved_path = os.path.join(out, name)
@@ -903,6 +950,14 @@ class Task(QThread):
                 if st.get("followedBy"):            # magnet: metadata hotová → skutečný torrent
                     gid = st["followedBy"][0]
                     continue
+                lims = (limit_bytes("dl"), limit_bytes("ul"))
+                if (gid, lims) != getattr(self, "_applied_limits", None):      # limity platí hned
+                    try:
+                        self.rpc("aria2.changeOption", gid, {"max-download-limit": str(lims[0]),
+                                                             "max-upload-limit": str(lims[1])})
+                        self._applied_limits = (gid, lims)
+                    except Exception:
+                        pass
                 status = st.get("status")
                 total = int(st.get("totalLength", 0) or 0)
                 done = int(st.get("completedLength", 0) or 0)
@@ -965,6 +1020,16 @@ class Task(QThread):
                     "comment": (bt.get("comment") or ""), "created": bt.get("creationDate"),
                     "mode": bt.get("mode", ""),
                 }
+                if SEQ.get("pieces") and status == "active" and total and not seeder and \
+                        now - getattr(self, "_head_t", 0) > 20:
+                    head = seq_head(st.get("bitfield", ""), int(st.get("numPieces", 0) or 0),
+                                    int(st.get("pieceLength", 0) or 0), files)
+                    if head and head != getattr(self, "_applied_head", SEQ_STEP):
+                        try:
+                            self.rpc("aria2.changeOption", gid, {"bt-prioritize-piece": f"head={head >> 20}M,tail=8M"})
+                            self._applied_head, self._head_t = head, now
+                        except Exception:
+                            pass
                 self.details.emit(self.iid, det)
                 pct = done * 100 / total if total else 0
                 eta = ""
@@ -1081,7 +1146,7 @@ class Task(QThread):
                 v = float(pct.replace("%", ""))
             except ValueError:
                 v = 0.0
-            if title and title != "NA":
+            if title and title != "NA" and not getattr(self, "_ct_title", None):
                 self.titled.emit(self.iid, title, "")
             self.emit_progress(v, "" if speed in ("NA", "Unknown B/s") else speed,
                                "" if eta in ("NA", "Unknown") else eta,
@@ -1219,10 +1284,10 @@ class Task(QThread):
                 if "/" in cr and cr.split("/")[-1].isdigit():
                     total = int(cr.split("/")[-1])
                 self.log.emit(f"Navazuji od {human(have)}\n")
-        limit = parse_rate(self.opts.get("rate", ""))
         done = start
         t0, d0 = time.monotonic(), done
         speed = 0.0
+        lt0, lb = time.monotonic(), 0
         with r, open(part, "ab" if start else "wb") as f:
             while True:
                 self.check()
@@ -1235,10 +1300,15 @@ class Task(QThread):
                 if now - t0 >= 0.5:
                     speed = (done - d0) / (now - t0)
                     t0, d0 = now, done
+                limit = limit_bytes("dl")                 # čte se průběžně → změna platí hned
                 if limit:
-                    want = (done - d0) / limit - (time.monotonic() - t0)
+                    lb += len(chunk)
+                    el = time.monotonic() - lt0
+                    want = lb / limit - el
                     if want > 0:
                         time.sleep(min(want, 1.0))
+                    if el > 2:
+                        lt0, lb = time.monotonic(), 0
                 pct = done * 100 / total if total else 0
                 eta = ""
                 if total and speed > 0:

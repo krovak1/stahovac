@@ -60,12 +60,23 @@ def _title(page):
     return t or None
 
 
+def _api_title(data):
+    """Název z odpovědi API: „Seriál – Epizoda“, jinak název pořadu/filmu."""
+    show = (data.get("showTitle") or "").strip()
+    ep = (data.get("episodeTitle") or "").strip()
+    title = (data.get("title") or "").strip()
+    if show and ep and ep != show:
+        return f"{show} - {ep}"
+    return ep or title or show or None
+
+
 def _mpd_for(vid):
     try:
         data = json.loads(_get(API.format(id=vid)))
     except Exception:
         return None, "API nevrátilo platnou odpověď"
     raw = json.dumps(data, ensure_ascii=False)
+    _mpd_for.title = _api_title(data) if isinstance(data, dict) else None
     if "UNSUPPORTED_DRM" in raw:
         return None, "DRM"
     cands = []
@@ -115,9 +126,10 @@ def resolve(url, log=lambda s: None):
     drm = False
     for vid in ids[:8]:
         log(f"ČT: zkouším ID {vid}\n")
+        _mpd_for.title = None
         mpd, err = _mpd_for(vid)
         if mpd:
-            return mpd, title
+            return mpd, (_mpd_for.title or title or "ČT video")
         drm = drm or err == "DRM"
         log(f"ČT: ID {vid}: {err}\n")
     raise CTError("Video je chráněné DRM, nejde stáhnout." if drm

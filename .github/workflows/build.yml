@@ -1,4 +1,4 @@
-# Sestaví balíčky DEB, RPM a Windows instalátor při každém nahrání do main
+# Sestaví balíčky DEB, RPM, Arch/Manjaro a Windows instalátor (NSIS) při každém nahrání do main
 # a zveřejní je v GitHub Releases jako verzi vX.Y (podle APP_VERSION v stahovac.py).
 name: Sestavení balíčků
 
@@ -31,8 +31,27 @@ jobs:
           name: linux
           path: dist/*
 
+  arch:
+    name: Arch / Manjaro
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Příprava (makepkg nejde spustit jako root)
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git
+          useradd -m builder
+      - uses: actions/checkout@v4
+      - name: Sestavení
+        run: |
+          chown -R builder:builder .
+          su builder -c "bash build_linux.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+
   windows:
-    name: EXE instalátor
+    name: EXE instalátor (NSIS)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +72,9 @@ jobs:
 
   release:
     name: Zveřejnění
-    needs: [linux, windows]
+    needs: [linux, arch, windows]
+    # Arch balíček je nepovinný: když se nepovede, release se zveřejní i bez něj
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -72,6 +93,7 @@ jobs:
             - **Windows:** `Stahovac-Setup-${{ needs.linux.outputs.version }}.exe` (instalátor, obsahuje yt-dlp i ffmpeg) nebo přenosný `.zip`
             - **Fedora / openSUSE:** `.rpm` → `sudo dnf install ./stahovac-*.rpm`
             - **Debian / Ubuntu:** `.deb` → `sudo apt install ./stahovac_*.deb`
+            - **Arch / Manjaro:** `.pkg.tar.zst` → `sudo pacman -U ./stahovac-*.pkg.tar.zst`
 
             Sestaveno z commitu ${{ github.sha }}.
           files: out/*

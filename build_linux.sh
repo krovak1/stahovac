@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Stahovač – sestavení balíčků .deb a .rpm (Python skripty + systémové PyQt6)
+# Stahovač – sestavení balíčků .deb, .rpm a Arch/Manjaro .pkg.tar.zst (Python skripty + systémové PyQt6)
 # Fedora:  sudo dnf install rpm-build dpkg      (pro oba balíčky)
 # Debian/Ubuntu:  sudo apt install dpkg-dev rpm
+# Arch/Manjaro:   sudo pacman -S base-devel   (makepkg; spouštět jako běžný uživatel, ne root)
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -148,6 +149,58 @@ else
     echo "– RPM přeskočen (chybí rpmbuild: sudo dnf install rpm-build / sudo apt install rpm)"
 fi
 
+# --- ARCH / MANJARO -----------------------------------------------------------
+if command -v makepkg >/dev/null 2>&1 && [ "$(id -u)" != 0 ]; then
+    A="$WORK/arch"
+    mkdir -p "$A"
+    tar -C "$ROOT" -czf "$A/$NAME-root.tar.gz" .
+    cat > "$A/$NAME.install" <<'EOF'
+post_install() {
+    command -v update-desktop-database >/dev/null && update-desktop-database -q || true
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q /usr/share/icons/hicolor || true
+}
+post_upgrade() { post_install; }
+post_remove() { post_install; }
+EOF
+    cat > "$A/PKGBUILD" <<EOF
+# Maintainer: Marek Chromý <marekchromy@seznam.cz>
+pkgname=$NAME
+pkgver=$VERSION
+pkgrel=$RELEASE
+pkgdesc='Univerzální stahovač – videa (yt-dlp), soubory, hostingy, torrenty a cloud'
+arch=('any')
+url='https://github.com/krovak1/stahovac'
+license=('MIT')
+depends=('python' 'python-pyqt6' 'ffmpeg' 'yt-dlp')
+optdepends=('aria2: rychlé stahování souborů a torrenty'
+            'rclone: cloudová úložiště'
+            'p7zip: rozbalování RAR a 7z'
+            'megatools: stahování z Mega'
+            'wl-clipboard: sledování schránky pod Waylandem')
+provides=('tv-downloader')
+conflicts=('tv-downloader')
+replaces=('tv-downloader')
+install=$NAME.install
+source=("$NAME-root.tar.gz")
+noextract=("$NAME-root.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    tar -C "\$pkgdir" -xzf "\$srcdir/$NAME-root.tar.gz"
+}
+EOF
+    if (cd "$A" && makepkg -f --nodeps --nocolor > "$A/makepkg.log" 2>&1); then
+        cp "$A"/*.pkg.tar.* "$DIST/"
+        echo "✔ ARCH/MANJARO: dist/$(basename "$(ls "$A"/*.pkg.tar.* | head -n1)")"
+        BUILT=1
+    else
+        tail -n 25 "$A/makepkg.log"
+        echo "✖ Arch/Manjaro balíček se nepodařilo sestavit"
+    fi
+else
+    echo "– Arch/Manjaro přeskočen (chybí makepkg nebo běží jako root: sudo pacman -S base-devel)"
+fi
+
 [ "$BUILT" = 1 ] || { echo "Nebyl sestaven žádný balíček."; exit 1; }
 echo
-echo "Instalace:  sudo dnf install ./dist/*.rpm     nebo     sudo apt install ./dist/*.deb"
+echo "Instalace:  sudo dnf install ./dist/*.rpm   |   sudo apt install ./dist/*.deb   |   sudo pacman -U ./dist/*.pkg.tar.zst"

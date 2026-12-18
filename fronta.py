@@ -6,6 +6,7 @@ okno výpisu a dialog „Otevřít URL“.
 """
 
 import os
+import re
 import time
 import urllib.parse
 
@@ -79,6 +80,33 @@ def speed_val(text):
     return float(m.group(1)) * {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}[m.group(2)]
 
 
+def size_bytes(it):
+    """Velikost položky v bajtech (pro řazení); -1 = neznámá."""
+    det = it.get("det") or {}
+    if det.get("total"):
+        return float(det["total"])
+    m = re.match(r"\s*~?\s*([\d.,]+)\s*([KMGT]?)i?B", it.get("size") or "")
+    if not m:
+        return -1.0
+    return float(m.group(1).replace(",", ".")) * {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3,
+                                                   "T": 1024 ** 4}[m.group(2)]
+
+
+def eta_seconds(text):
+    """Zbývající čas z textu ('1:02:03', '2:30', '1m30s') pro řazení; neznámý = velmi dlouhý."""
+    t = (text or "").split(" · ")[0].strip()
+    if re.fullmatch(r"\d+(:\d+){1,2}", t):
+        sec = 0
+        for p in t.split(":"):
+            sec = sec * 60 + int(p)
+        return float(sec)
+    m = re.fullmatch(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", t) if t else None
+    if m and any(m.groups()):
+        d, h, mi, s = (int(x or 0) for x in m.groups())
+        return float(((d * 24 + h) * 60 + mi) * 60 + s)
+    return 1e12
+
+
 # ================================================================== model fronty
 
 class QueueModel(QAbstractTableModel):
@@ -87,17 +115,91 @@ class QueueModel(QAbstractTableModel):
             ("Zdroj", 120), ("Přidáno", 120), ("Složka", 200)]
     C_NUM, C_NAME, C_SIZE, C_PROG, C_STATE, C_SEED, C_PEER, C_DL, C_UL, C_ETA, C_RATIO, C_SRC, C_ADDED, C_DIR = range(14)
     MIME = "application/x-stahovac-ids"
+    SORT_LIVE = (C_SIZE, C_PROG, C_STATE, C_SEED, C_PEER, C_DL, C_UL, C_ETA, C_RATIO)
 
     def __init__(self, main):
         super().__init__()
         self.main = main
         self.rows = []          # seznam id v pořadí fronty (filtrovaný)
+        self.sort_col = -1      # řazení podle sloupce (-1 = pořadí fronty)
+        self.sort_desc = False
 
     # --- základ
     def set_rows(self, ids):
         self.beginResetModel()
-        self.rows = list(ids)
+        self.rows = self._sorted(list(ids))
         self.endResetModel()
+
+    # --- řazení (jen zobrazení; pořadí fronty zůstává beze změny)
+    def sort_key(self, iid, col):
+        it = self.main.by_id.get(iid)
+        if it is None:
+            return 0
+        det = it.get("det") or {}
+        st = it["status"]
+        tor = bool(det.get("torrent"))
+        if col == self.C_NAME:
+            return (it["title"] or urllib.parse.unquote(it["url"])).casefold()
+        if col == self.C_SIZE:
+            return size_bytes(it)
+        if col == self.C_PROG:
+            return 100.0 if st in ("Hotovo", "Seeduje") else float(it.get("pct") or 0.0)
+        if col == self.C_STATE:
+            return SHOWN.get(st, st).casefold()
+        if col == self.C_SEED:
+            return float(det.get("seeds", 0)) if tor else -1.0
+        if col == self.C_PEER:
+            return float(det.get("peers", 0)) if tor else -1.0
+        if col == self.C_DL:
+            return float(det.get("dl", 0)) if tor else (speed_val(it.get("speed")) if st == "Stahuje" else 0.0)
+        if col == self.C_UL:
+            return float(det.get("ul", 0)) if tor else 0.0
+        if col == self.C_ETA:
+            return eta_seconds(it.get("eta")) if st == "Stahuje" else 1e13
+        if col == self.C_RATIO:
+            return float(det.get("ratio", 0)) if tor else -1.0
+        if col == self.C_SRC:
+            return self.main.source_label(it)[0].casefold()
+        if col == self.C_ADDED:
+            return float(it.get("added") or 0)
+        if col == self.C_DIR:
+            return (it["opts"].get("outdir", "") or "").casefold()
+        return 0
+
+    def _sorted(self, ids):
+        """ids = id v pořadí fronty → seřazené podle zvoleného sloupce."""
+        col = self.sort_col
+        if col < 0 or col == self.C_NUM:
+            return ids[::-1] if col == self.C_NUM and self.sort_desc else ids
+        return sorted(ids, key=lambda i: self.sort_key(i, col), reverse=self.sort_desc)
+
+    def _relayout(self, new):
+        if new == self.rows:
+            return
+        if set(new) != set(self.rows):
+            self.set_rows(new)
+            return
+        self.layoutAboutToBeChanged.emit()
+        old = self.rows
+        pos = {iid: i for i, iid in enumerate(new)}
+        persistent = self.persistentIndexList()
+        self.rows = new
+        fresh = [self.index(pos[old[p.row()]], p.column())
+                 if 0 <= p.row() < len(old) and old[p.row()] in pos else QModelIndex() for p in persistent]
+        self.changePersistentIndexList(persistent, fresh)
+        self.layoutChanged.emit()
+
+    def sort(self, column, order=Qt.SortOrder.AscendingOrder):
+        """Volá hlavička tabulky při kliknutí (třetí kliknutí řazení zruší)."""
+        self.sort_col = column if 0 <= column < len(self.COLS) else -1
+        self.sort_desc = order == Qt.SortOrder.DescendingOrder
+        self._relayout(self._sorted(self.main.visible_ids()))
+
+    def resort_live(self):
+        """Průběžné přeřazení podle měnících se hodnot (průběh, rychlost…)."""
+        if self.sort_col in self.SORT_LIVE and self.rows:
+            have = set(self.rows)
+            self._relayout(self._sorted([it["id"] for it in self.main.items if it["id"] in have]))
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.rows)
@@ -237,7 +339,7 @@ class QueueModel(QAbstractTableModel):
         return md
 
     def canDropMimeData(self, data, action, row, column, parent):
-        return data.hasFormat(self.MIME)
+        return data.hasFormat(self.MIME) and self.sort_col < 0       # při řazení se pořadí fronty nemění
 
     def dropMimeData(self, data, action, row, column, parent):
         if not data.hasFormat(self.MIME):
