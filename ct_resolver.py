@@ -71,14 +71,19 @@ def _api_title(data):
 
 
 def _mpd_for(vid):
+    """Vrací (mpd_url, chyba, název) – bez sdíleného stavu, takže může běžet víc ČT stahování naráz."""
+    return _mpd_inner(vid)
+
+
+def _mpd_inner(vid):
     try:
         data = json.loads(_get(API.format(id=vid)))
     except Exception:
-        return None, "API nevrátilo platnou odpověď"
+        return None, "API nevrátilo platnou odpověď", None
     raw = json.dumps(data, ensure_ascii=False)
-    _mpd_for.title = _api_title(data) if isinstance(data, dict) else None
+    title = _api_title(data) if isinstance(data, dict) else None
     if "UNSUPPORTED_DRM" in raw:
-        return None, "DRM"
+        return None, "DRM", title
     cands = []
     for st in data.get("streams") or []:
         if isinstance(st, dict) and isinstance(st.get("url"), str):
@@ -87,26 +92,26 @@ def _mpd_for(vid):
         if isinstance(v, str) and v.startswith("http") and ".mpd" in v and v not in cands:
             cands.append(v)
     if not cands:
-        return None, "v odpovědi není odkaz na stream; odpověď API: " + raw[:600]
+        return None, "v odpovědi není odkaz na stream; odpověď API: " + raw[:600], title
     url = cands[0]
     if ".mpd" in url:
-        return url, None
+        return url, None, title
     # stream.url je "cdn/uri/get" – vrací buď přímo MPD, nebo odkaz na něj
     try:
         body = _get(url).strip()
     except Exception as e:
-        return None, f"nelze načíst stream url: {e}"
+        return None, f"nelze načíst stream url: {e}", title
     if body.startswith("<") and "<MPD" in body[:2000]:
-        return url, None
+        return url, None, title
     if body.startswith("http"):
-        return body.splitlines()[0].strip(), None
+        return body.splitlines()[0].strip(), None, title
     try:
         for k, v in _walk(json.loads(body)):
             if isinstance(v, str) and v.startswith("http"):
-                return v, None
+                return v, None, title
     except Exception:
         pass
-    return None, "stream url nevrátilo MPD ani odkaz: " + body[:300]
+    return None, "stream url nevrátilo MPD ani odkaz: " + body[:300], title
 
 
 def resolve(url, log=lambda s: None):
@@ -126,10 +131,9 @@ def resolve(url, log=lambda s: None):
     drm = False
     for vid in ids[:8]:
         log(f"ČT: zkouším ID {vid}\n")
-        _mpd_for.title = None
-        mpd, err = _mpd_for(vid)
+        mpd, err, api_title = _mpd_for(vid)
         if mpd:
-            return mpd, (_mpd_for.title or title or "ČT video")
+            return mpd, (api_title or title or "ČT video")
         drm = drm or err == "DRM"
         log(f"ČT: ID {vid}: {err}\n")
     raise CTError("Video je chráněné DRM, nejde stáhnout." if drm

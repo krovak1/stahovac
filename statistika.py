@@ -91,13 +91,15 @@ class LiveChart(Chart):
         n = 300
         data = list(st.hist)[-n:] if st else []
         data = [(0.0, 0.0)] * (n - len(data)) + data
-        L, R, T, B = 62, 14, 10, 24
+        mx = nice_max(max(max(d for d, _u in data), max(u for _d, u in data)))
+        p.setFont(self.font())
+        fm = QFontMetrics(self.font())        # levý okraj podle nejdelšího popisku osy (jinak se ořízne)
+        L = max(62, max(fm.horizontalAdvance(hum(mx * k / 4, "/s")) for k in range(1, 5)) + 14)
+        R, T, B = 14, 10, 24
         w, h = self.width() - L - R, self.height() - T - B
         if w < 20 or h < 20:
             p.end()
             return
-        mx = nice_max(max(max(d for d, _u in data), max(u for _d, u in data)))
-        p.setFont(self.font())
         # mřížka a popisky osy
         for i in range(5):
             y = T + h * i / 4
@@ -165,13 +167,15 @@ class DaysChart(Chart):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         data = self.series()
-        L, R, T, B = 62, 10, 10, 28
+        mx = nice_max(max([max(d, u) for _x, d, u in data] + [1]))
+        fm = QFontMetrics(self.font())
+        L = max(62, max(fm.horizontalAdvance(hum(mx * k / 4)) for k in range(1, 5)) + 14)
+        R, T, B = 10, 10, 28
         w, h = self.width() - L - R, self.height() - T - B
         self.bars = []
         if w < 40 or h < 20:
             p.end()
             return
-        mx = nice_max(max([max(d, u) for _x, d, u in data] + [1]))
         for i in range(5):
             y = T + h * i / 4
             p.setPen(QPen(QColor(t["border"]), 1, Qt.PenStyle.DashLine if 0 < i < 4 else Qt.PenStyle.SolidLine))

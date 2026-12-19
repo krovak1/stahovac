@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import shutil
 import sys
 import time
@@ -41,7 +42,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.8.0"
+APP_VERSION = "3.8.1"
 
 # ------------------------------------------------------------------ cesty
 
@@ -2257,6 +2258,35 @@ class MainWindow(QMainWindow):
 
     def update_ytdlp(self):
         exe = bundled("yt-dlp") or shutil.which("yt-dlp")
+        if os.name != "nt":
+            # Linux: yt-dlp z balíčku (dnf/apt) se přes -U aktualizovat nedá a v repozitářích bývá starý
+            # (rozbité extraktory, např. ČT). Stáhne se proto nejnovější yt-dlp do uživatelské složky
+            # (~/.local/share/stahovac/bin), kterou Stahovač používá přednostně.
+            import nastroje as N
+            self.open_log()
+            self.log(f"\n━━━ Aktualizace yt-dlp\nPůvodní: {exe or 'nenalezen'}\n"
+                     f"Stahuji nejnovější yt-dlp z GitHubu do {N.TOOLS_DIR}…\n")
+            th = N.InstallThread(["ytdlp"])
+            th.log.connect(self.log)
+
+            def done(_k, ok, msg):
+                self.detect_tools()
+                new = (self.tools.get("ytdlp") or ["?"])[0]
+                ver = ""
+                try:
+                    ver = subprocess.run([new, "--version"], capture_output=True, text=True,
+                                         timeout=30).stdout.strip()
+                except Exception:
+                    pass
+                self.log(f"✔ Hotovo – yt-dlp {ver} ({new})\n" if ok else f"✖ Nepodařilo se: {msg}\n")
+                if ok:
+                    self.toast(f"yt-dlp aktualizován na {ver}")
+                    self.refresh_tools()
+            th.finished_tool.connect(done)
+            V.keep_thread(th)
+            self.upd = th
+            th.start()
+            return
         if exe and (FROZEN or bundled("yt-dlp") or not exe.startswith(os.path.dirname(sys.executable))):
             cmd = [exe, "-U"]
         else:
