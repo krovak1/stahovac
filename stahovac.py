@@ -42,7 +42,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.9.1"
+APP_VERSION = "3.9.2"
 
 # ------------------------------------------------------------------ cesty
 
@@ -196,7 +196,7 @@ def load_config():
         cfg["theme"] = data.get("theme", cfg["theme"])
         cfg["show_log"] = data.get("show_log", False)
         for k in ("parallel", "auto_start", "watch_clipboard", "clip_supported", "notify", "paste_target",
-                  "collector_check", "hidden_cols", "col_widths", "split_v", "setup_done",
+                  "collector_check", "hidden_cols", "col_widths", "split_v", "setup_done", "lt_offered",
                   "seq_torrents", "seq_pieces", "limit_ul", "sort", "stats"):
             if k in data:
                 cfg[k] = data[k]
@@ -1889,7 +1889,11 @@ class MainWindow(QMainWindow):
         self.detect_tools()
         missing = [k for k, _n, _d, req, _s in N.specs() if not self.tools.get(k)]
         need = [k for k, _n, _d, req, _s in N.specs() if req and not self.tools.get(k)]
-        if missing and not self.cfg.get("setup_done"):
+        import torrent_lt as LT
+        lt_missing = (os.name != "nt" and not FROZEN and not LT.available()
+                      and N.package_manager() in LT.LT_PACKAGES and not self.cfg.get("lt_offered"))
+        if (missing and not self.cfg.get("setup_done")) or lt_missing:
+            self.cfg["lt_offered"] = True              # libtorrent nabídnout jen jednou
             N.SetupDialog(self, auto=True).exec()
         elif need:
             self.toast("Chybí nástroje ke stahování – Nastavení → Nástroje → Stáhnout chybějící", 8000)

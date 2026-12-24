@@ -44,6 +44,24 @@ def available():
     return lt is not None
 
 
+def retry():
+    """Zkusí libtorrent načíst znovu (po doinstalování za běhu programu)."""
+    global lt
+    if lt is None:
+        import importlib
+        importlib.invalidate_caches()
+        try:
+            lt = importlib.import_module("libtorrent")
+        except Exception:
+            lt = None
+    return lt is not None
+
+
+# systémový balíček s libtorrentem pro Python podle správce balíčků
+LT_PACKAGES = {"dnf": "rb_libtorrent-python3", "apt-get": "python3-libtorrent", "pacman": "libtorrent-rasterbar",
+               "zypper": "python3-libtorrent-rasterbar"}
+
+
 def version():
     return getattr(lt, "__version__", "") if lt else ""
 

@@ -16,7 +16,7 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
 ## Torrenty a magnety
 Torrenty stahuje **libtorrent** (stejná knihovna jako qBittorrent), pokud je nainstalovaný. Magnety se díky DHT,
 PEX, LSD a veřejným trackerům rozjedou i bez trackeru v odkazu, stav se ukládá a stahování po restartu navazuje.
-Bez libtorrentu se použije aria2. Instalace: Fedora `sudo dnf install rb_libtorrent-python3`,
+Balíčky rpm, deb a Arch ho instalují automaticky jako závislost, ve Windows je přímo v instalátoru. Při spuštění bez balíčku ho okno Příprava nabídne nainstalovat. Bez libtorrentu se použije aria2. Ručně: Fedora `sudo dnf install rb_libtorrent-python3`,
 Debian/Ubuntu `sudo apt install python3-libtorrent`, Arch `sudo pacman -S libtorrent-rasterbar`.
 Engine lze zvolit v Nastavení → Torrenty. Privátní torrenty mají DHT, PEX i LSD vypnuté a nepřidávají se k nim žádné trackery.
 

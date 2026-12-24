@@ -259,6 +259,26 @@ class SetupDialog(QDialog):
             g.addWidget(pb, r, 2)
             g.addWidget(st, r, 3)
             self.rows[key] = (st, pb)
+        # libtorrent (Linux): knihovna pro Python ze systémových balíčků – instalace chce heslo správce
+        import torrent_lt as LT
+        self.LT = LT
+        self.lt_row = None
+        if not IS_WIN and not getattr(sys, "frozen", False) and package_manager() in LT.LT_PACKAGES:
+            r = len(self.rows)
+            n = QLabel("<b>libtorrent</b>")
+            n.setMinimumHeight(24)
+            d = QLabel("torrenty a magnety (jako qBittorrent)")
+            d.setObjectName("hint")
+            self.lt_status = QLabel("")
+            self.lt_btn = QPushButton("Nainstalovat")
+            self.lt_btn.setToolTip(f"sudo {package_manager().replace('-get', '')} install "
+                                   f"{LT.LT_PACKAGES[package_manager()]} – vyžaduje heslo správce")
+            self.lt_btn.clicked.connect(self.install_libtorrent)
+            g.addWidget(n, r, 0)
+            g.addWidget(d, r, 1)
+            g.addWidget(self.lt_btn, r, 2)
+            g.addWidget(self.lt_status, r, 3)
+            self.lt_row = True
         g.setColumnStretch(1, 1)
         v.addWidget(box)
         self.where = QLabel(f"Umístění: {TOOLS_DIR}")
@@ -292,6 +312,36 @@ class SetupDialog(QDialog):
         self.refresh()
         if auto and self.missing():
             self.start()
+        if auto and self.lt_row and not LT.available():
+            self.install_libtorrent()             # při prvním spuštění rovnou (systém si řekne o heslo)
+
+    def install_libtorrent(self):
+        pm = package_manager()
+        pkg = self.LT.LT_PACKAGES.get(pm)
+        if not pkg:
+            return
+        cmd = ["pkexec", pm, "install", "-y", pkg] if pm in ("dnf", "apt-get") else \
+            (["pkexec", "pacman", "-S", "--needed", "--noconfirm", pkg] if pm == "pacman" else
+             ["pkexec", "zypper", "--non-interactive", "install", pkg])
+        self.logbox.show()
+        self.logbox.appendPlainText("$ " + " ".join(cmd))
+        self.lt_btn.setEnabled(False)
+        self.lt_status.setText("instaluji… (zadejte heslo)")
+        p = QProcess(self)
+        p.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        p.readyReadStandardOutput.connect(lambda: self.logbox.appendPlainText(
+            bytes(p.readAllStandardOutput()).decode("utf-8", "replace").rstrip()))
+
+        def done(code, _s):
+            ok = self.LT.retry()
+            self.logbox.appendPlainText(f"✔ libtorrent {self.LT.version()} připraven" if ok else
+                                        f"✖ libtorrent se nenainstaloval (kód {code})")
+            self.main.tools_changed()
+            self.refresh()
+        p.finished.connect(done)
+        p.errorOccurred.connect(lambda _e: done(-1, None))
+        self.ltproc = p
+        p.start(cmd[0], cmd[1:])
 
     def missing(self):
         self.main.detect_tools()
@@ -299,6 +349,15 @@ class SetupDialog(QDialog):
 
     def refresh(self):
         t = self.main.theme()
+        if self.lt_row:
+            if self.LT.available():
+                self.lt_status.setText(f"✓ {self.LT.version()}")
+                self.lt_status.setStyleSheet(f"color: {t['ok']};")
+                self.lt_btn.hide()
+            else:
+                self.lt_status.setText("chybí")
+                self.lt_status.setStyleSheet(f"color: {t['warn']};")
+                self.lt_btn.setEnabled(True)
         miss = self.missing()
         for key, (st, pb) in self.rows.items():
             if key in miss:
