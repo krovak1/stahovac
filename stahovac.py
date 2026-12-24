@@ -3051,7 +3051,33 @@ class MainWindow(QMainWindow):
 
 
 
+def self_test(path):
+    """Kontrola sestavení (CI): zapíše, které součásti se v hotové aplikaci načtou, a skončí."""
+    lines = [f"{APP_NAME} {APP_VERSION}", f"python {sys.version.split()[0]}"]
+    try:
+        import torrent_lt as LT
+        if LT.available():
+            ses = LT.lt.session({"listen_interfaces": "127.0.0.1:0", "enable_dht": False})
+            del ses
+            lines.append(f"libtorrent {LT.version()} OK")
+        else:
+            lines.append("libtorrent CHYBI")
+    except Exception as e:
+        lines.append(f"libtorrent CHYBA {e}")
+    try:
+        from PyQt6.QtCore import QT_VERSION_STR
+        lines.append(f"qt {QT_VERSION_STR} OK")
+    except Exception as e:
+        lines.append(f"qt CHYBA {e}")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def main():
+    if "--self-test" in sys.argv:
+        i = sys.argv.index("--self-test")
+        self_test(sys.argv[i + 1] if len(sys.argv) > i + 1 else "selftest.txt")
+        return
     QApplication.setApplicationName(APP_NAME)
     QApplication.setDesktopFileName("stahovac")
     app = QApplication(sys.argv)

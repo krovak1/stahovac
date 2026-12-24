@@ -25,6 +25,11 @@ echo [1/5] Instaluji PyInstaller a PyQt6...
 %PY% -m pip install -q -U pyinstaller PyQt6 || goto :err
 REM libtorrent: lepsi torrenty a magnety (kdyz chybi, pouzije se aria2)
 %PY% -m pip install -q -U libtorrent || echo libtorrent se nepodarilo nainstalovat - torrenty pojedou pres aria2
+%PY% -c "import libtorrent; print('libtorrent', libtorrent.__version__)"
+if errorlevel 1 if defined CI (
+    echo libtorrent chybi - sestaveni na GitHubu ho vyzaduje.
+    goto :err
+)
 
 echo [2/5] Stahuji yt-dlp.exe...
 if not exist build\bin mkdir build\bin
@@ -57,6 +62,16 @@ if exist "dist\Stahovac" rmdir /s /q "dist\Stahovac"
     --icon "%CD%\packaging\icon.ico" --add-data "%CD%\weby.json;." ^
     --exclude-module yt_dlp --hidden-import libtorrent --distpath dist --workpath build\pyi --specpath build ^
     stahovac.py || goto :err
+echo Kontrola hotove aplikace (--self-test)...
+if exist build\selftest.txt del build\selftest.txt
+start "" /wait "dist\Stahovac\Stahovac.exe" --self-test "%CD%\build\selftest.txt"
+if exist build\selftest.txt type build\selftest.txt
+if defined CI (
+    findstr /c:"libtorrent" build\selftest.txt | findstr /c:" OK" >nul || (
+        echo libtorrent se v hotove aplikaci nenacetl.
+        goto :err
+    )
+)
 copy /y build\bin\yt-dlp.exe  "dist\Stahovac\" >nul
 copy /y build\bin\ffmpeg.exe  "dist\Stahovac\" >nul
 if exist build\bin\ffprobe.exe copy /y build\bin\ffprobe.exe "dist\Stahovac\" >nul
