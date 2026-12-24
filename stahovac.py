@@ -42,7 +42,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.8.1"
+APP_VERSION = "3.9"
 
 # ------------------------------------------------------------------ cesty
 
@@ -155,7 +155,7 @@ DEFAULT_OPTS = {
     "subs": True, "thumb": False, "meta": True, "playlist": True, "rate": "", "extra": "",
     "method": "Automaticky", "aria2": True, "connections": 8, "extract": False,
     "extract_delete": False, "seed_private": True, "seed_public": False, "seed_ratio": 1.0,
-    "seed_minutes": 120,
+    "seed_minutes": 120, "torrent_engine": "auto",
 }
 
 
@@ -1624,9 +1624,16 @@ class MainWindow(QMainWindow):
 
         # --- Torrenty
         g = group(right, "Torrenty")
+        import torrent_lt as LT
+        self.cb_engine = combo(["Automaticky", "libtorrent", "aria2"], 160)
+        self.r_engine = row(g, "Engine pro torrenty",
+                            (f"libtorrent {LT.version()} – nejlepší pro magnety (DHT, PEX, uTP)." if LT.available()
+                             else "libtorrent není nainstalovaný, používá se aria2. Pro spolehlivé magnety "
+                                  "nainstalujte libtorrent (Nastavení → Nástroje)."),
+                            self.cb_engine, "magnet", True)
         self.ch_seed_priv = tg()
         row(g, "Seedovat privátní torrenty", "Privátní trackery vyžadují sdílení – bez něj hrozí "
-            "za „hit & run“ zablokování účtu.", self.ch_seed_priv, "up", True)
+            "za „hit & run“ zablokování účtu.", self.ch_seed_priv, "up")
         self.ch_seed_pub = tg()
         row(g, "Seedovat i veřejné torrenty", "", self.ch_seed_pub, "up")
         self.sp_ratio = QDoubleSpinBox()
@@ -1648,9 +1655,9 @@ class MainWindow(QMainWindow):
         self.ch_seqpieces = tg(self.cfg.get("seq_pieces", False))
         self.ch_seqpieces.toggled.connect(self.set_seq_pieces)
         row(g, "Stahovat kusy souvisle od začátku do konce",
-            "Hodí se pro přehrávání videa během stahování. aria2 striktní pořadí neumí – stahuje kusy přibližně "
-            "popořadě v okně před aktuálním místem (občas se krátce přenastaví spojení, rychlost může být o něco "
-            "nižší). Vypnutí se projeví až po novém spuštění torrentu.", self.ch_seqpieces, "down")
+            "Hodí se pro přehrávání videa během stahování. S libtorrentem stahuje přesně popořadě, s aria2 "
+            "přibližně (v okně před aktuálním místem). Projeví se po novém spuštění torrentu.",
+            self.ch_seqpieces, "down")
 
         # --- Nástroje
         g = group(right, "Nástroje")
@@ -1695,6 +1702,7 @@ class MainWindow(QMainWindow):
             w.blockSignals(True)
             w.setChecked(bool(o.get(k, d)))
             w.blockSignals(False)
+        self.cb_engine.setCurrentIndex({"auto": 0, "libtorrent": 1, "aria2": 2}.get(o.get("torrent_engine", "auto"), 0))
         self.ch_aria.blockSignals(True)
         self.ch_aria.setChecked(o["aria2"] and bool(self.tools.get("aria2c")))
         self.ch_aria.blockSignals(False)
@@ -1728,6 +1736,7 @@ class MainWindow(QMainWindow):
             "extract_delete": self.ch_extdel.isChecked(),
             "seed_private": self.ch_seed_priv.isChecked(), "seed_public": self.ch_seed_pub.isChecked(),
             "seed_ratio": self.sp_ratio.value(), "seed_minutes": self.sp_seedmin.value(),
+            "torrent_engine": ("auto", "libtorrent", "aria2")[max(0, self.cb_engine.currentIndex())],
         }
 
     # ================================================================ motiv
@@ -2320,9 +2329,16 @@ class MainWindow(QMainWindow):
                     sz = p
         self.tools = {"ytdlp": ytdlp_base(), "aria2c": find("aria2c"), "rclone": find("rclone"),
                       "7z": sz, "megadl": find("megadl"), "ffmpeg": find_ffmpeg()}
+        try:
+            import torrent_lt as LT
+            self.tools["libtorrent"] = LT.version() or None
+        except Exception:
+            self.tools["libtorrent"] = None
 
     TOOL_ROWS = [("yt-dlp", "ytdlp", "videa z 1800+ webů", "Stáhnout chybějící"),
                  ("ffmpeg", "ffmpeg", "slučování videa a zvuku", "dnf install ffmpeg"),
+                 ("libtorrent", "libtorrent", "torrenty a magnety (jako qBittorrent)",
+                  "sudo dnf install rb_libtorrent-python3" if os.name != "nt" else "součást instalace"),
                  ("aria2c", "aria2c", "rychlé soubory a torrenty", "dnf install aria2"),
                  ("rclone", "rclone", "cloudová úložiště", "dnf install rclone"),
                  ("7-Zip", "7z", "rozbalování RAR a 7z", "dnf install 7zip"),

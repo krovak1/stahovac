@@ -64,7 +64,7 @@ Section: video
 Priority: optional
 Architecture: all
 Depends: python3, python3-pyqt6, ffmpeg
-Recommends: python3-pyqt6.qtsvg, yt-dlp, aria2, rclone, p7zip-full, megatools, wl-clipboard
+Recommends: python3-pyqt6.qtsvg, yt-dlp, python3-libtorrent, aria2, rclone, p7zip-full, megatools, wl-clipboard
 Replaces: tv-downloader
 Conflicts: tv-downloader
 Provides: tv-downloader
@@ -111,6 +111,7 @@ Requires:       python3
 Requires:       python3-pyqt6
 Requires:       yt-dlp
 Requires:       (ffmpeg or ffmpeg-free)
+Recommends:     rb_libtorrent-python3
 Recommends:     aria2
 Recommends:     rclone
 Recommends:     (7zip or p7zip-plugins)
@@ -172,7 +173,8 @@ arch=('any')
 url='https://github.com/krovak1/stahovac'
 license=('MIT')
 depends=('python' 'python-pyqt6' 'ffmpeg' 'yt-dlp')
-optdepends=('aria2: rychlé stahování souborů a torrenty'
+optdepends=('libtorrent-rasterbar: spolehlivé torrenty a magnety (libtorrent)'
+            'aria2: rychlé stahování souborů a torrenty'
             'rclone: cloudová úložiště'
             'p7zip: rozbalování RAR a 7z'
             'megatools: stahování z Mega'

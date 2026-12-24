@@ -98,10 +98,11 @@ def specs():
 
 # balíčky pro správce balíčků (Linux)
 PKGS = {
-    "dnf": ["yt-dlp", "ffmpeg-free", "aria2", "rclone", "7zip", "megatools", "wl-clipboard"],
-    "apt-get": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard"],
-    "pacman": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard"],
-    "zypper": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard"],
+    "dnf": ["yt-dlp", "ffmpeg-free", "aria2", "rclone", "7zip", "megatools", "wl-clipboard", "rb_libtorrent-python3"],
+    "apt-get": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard", "python3-libtorrent"],
+    "pacman": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard", "libtorrent-rasterbar"],
+    "zypper": ["yt-dlp", "ffmpeg", "aria2", "rclone", "7zip", "megatools", "wl-clipboard",
+               "python3-libtorrent-rasterbar"],
 }
 
 

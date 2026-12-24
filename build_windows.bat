@@ -21,6 +21,8 @@ echo == Stahovac %VERSION% ==
 echo.
 echo [1/5] Instaluji PyInstaller a PyQt6...
 %PY% -m pip install -q -U pyinstaller PyQt6 || goto :err
+REM libtorrent: lepsi torrenty a magnety (kdyz chybi, pouzije se aria2)
+%PY% -m pip install -q -U libtorrent || echo libtorrent se nepodarilo nainstalovat - torrenty pojedou pres aria2
 
 echo [2/5] Stahuji yt-dlp.exe...
 if not exist build\bin mkdir build\bin
@@ -51,7 +53,7 @@ echo [4/5] Sestavuji aplikaci (PyInstaller)...
 if exist "dist\Stahovac" rmdir /s /q "dist\Stahovac"
 %PY% -m PyInstaller --noconfirm --clean --windowed --name "Stahovac" ^
     --icon "%CD%\packaging\icon.ico" --add-data "%CD%\weby.json;." ^
-    --exclude-module yt_dlp --distpath dist --workpath build\pyi --specpath build ^
+    --exclude-module yt_dlp --hidden-import libtorrent --distpath dist --workpath build\pyi --specpath build ^
     stahovac.py || goto :err
 copy /y build\bin\yt-dlp.exe  "dist\Stahovac\" >nul
 copy /y build\bin\ffmpeg.exe  "dist\Stahovac\" >nul

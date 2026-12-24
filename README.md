@@ -13,6 +13,13 @@ Univerzální stahovač ve stylu JDownloaderu s přehledným GUI (PyQt6, tmavý/
 - **Cloudová úložiště s přihlášením** (rclone): Google Drive, OneDrive, Dropbox, pCloud, Mega,
   Box, WebDAV/Nextcloud, SFTP, FTP, Samba – procházení složek a stažení souborů i celých složek
 
+## Torrenty a magnety
+Torrenty stahuje **libtorrent** (stejná knihovna jako qBittorrent), pokud je nainstalovaný. Magnety se díky DHT,
+PEX, LSD a veřejným trackerům rozjedou i bez trackeru v odkazu, stav se ukládá a stahování po restartu navazuje.
+Bez libtorrentu se použije aria2. Instalace: Fedora `sudo dnf install rb_libtorrent-python3`,
+Debian/Ubuntu `sudo apt install python3-libtorrent`, Arch `sudo pacman -S libtorrent-rasterbar`.
+Engine lze zvolit v Nastavení → Torrenty. Privátní torrenty mají DHT, PEX i LSD vypnuté a nepřidávají se k nim žádné trackery.
+
 ## Hostingy
 | Hosting | Bez účtu | S účtem |
 |---|---|---|

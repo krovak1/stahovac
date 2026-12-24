@@ -33,6 +33,7 @@ import zipfile
 from PyQt6.QtCore import QThread, pyqtSignal
 
 import torrenty as T
+import torrent_lt as LT
 import ct_resolver as CT
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0")
@@ -286,6 +287,18 @@ def torrent_info(data):
 
 def torrent_cache_dir():
     d = os.path.join(tempfile.gettempdir(), "stahovac-torrenty")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def torrent_state_dir():
+    """Trvalá složka pro stav torrentů (navazování, uzly DHT) – přežije restart počítače."""
+    if os.name == "nt":
+        base = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "stahovac")
+    else:
+        base = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(os.path.expanduser("~"), ".local", "share")),
+                            "stahovac")
+    d = os.path.join(base, "torrenty")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -614,6 +627,12 @@ class Task(QThread):
                 self.download_http(plan)
             elif plan.kind == "torrent":
                 self.run_torrent(plan)
+            elif plan.kind == "lt":
+                p = plan.lt
+                LT.run(self, p["src"], p["path"], p["info"], p["private"], p["seed"], p["out"], p["select"],
+                       lambda: (limit_bytes("dl"), limit_bytes("ul")), bool(SEQ.get("pieces")), human,
+                       lambda *a: self.emit_progress(*a, force=True), Stopped, DownloadError,
+                       os.path.join(torrent_state_dir(), "libtorrent"))
             else:
                 self.run_process(plan.cmd, plan.parser)
             self.check()
@@ -797,9 +816,15 @@ class Task(QThread):
         return self.plan_torrent(url, path=path, info=info)
 
     def plan_torrent(self, src, path=None, info=None):
+        engine = self.opts.get("torrent_engine", "auto")
+        use_lt = LT.available() and engine != "aria2"
+        if engine == "libtorrent" and not LT.available():
+            self.log.emit("⚠ libtorrent není nainstalovaný – torrent stahuji přes aria2 "
+                          "(Fedora: sudo dnf install python3-libtorrent)\n")
         a = self.tools.get("aria2c")
-        if not a:
-            raise DownloadError("Torrenty a magnet odkazy potřebují aria2 (Fedora: sudo dnf install aria2)")
+        if not a and not use_lt:
+            raise DownloadError("Torrenty a magnet odkazy potřebují libtorrent nebo aria2 "
+                                "(Fedora: sudo dnf install python3-libtorrent aria2)")
         out = self.opts["outdir"]
         os.makedirs(out, exist_ok=True)
         if path and info is None:
@@ -818,6 +843,16 @@ class Task(QThread):
         if info:
             self.log.emit(f"Torrent: {info['name']} · {human(info['size'])} · souborů {info['files']}"
                           + (" · PRIVÁTNÍ (DHT a PEX vypnuté)" if private else "") + "\n")
+        seed = self.opts.get("seed_private", True) if private else self.opts.get("seed_public", False)
+        if use_lt:
+            self.is_torrent = True
+            self.private = private
+            self.tinfo = info or {}
+            self.seed_enabled = bool(seed)
+            plan = Plan("lt", extractable=True)
+            plan.lt = dict(src=src, path=path, info=info, private=private, seed=bool(seed), out=out,
+                           select=self.extra.get("select"))
+            return plan
         # pozor: bez prohlížečového User-Agenta – privátní trackery ho odmítají
         port, secret, gid = T.free_port(), T.new_gid() + T.new_gid(), T.new_gid()
         cmd = [a, "-d", out, "-c", "--file-allocation=none", "--summary-interval=0",
@@ -832,7 +867,17 @@ class Task(QThread):
         if private:
             cmd += ["--enable-dht=false", "--enable-dht6=false", "--enable-peer-exchange=false",
                     "--bt-enable-lpd=false"]
-        seed = self.opts.get("seed_private", True) if private else self.opts.get("seed_public", False)
+        else:
+            # bez startovních uzlů a uloženého DHT aria2 v DHT nikoho nenajde → magnet visí na „Hledám peery“
+            st = os.path.join(torrent_state_dir(), "aria2")
+            os.makedirs(st, exist_ok=True)
+            cmd += ["--enable-dht=true", "--enable-dht6=true", "--bt-enable-lpd=true",
+                    "--enable-peer-exchange=true", f"--dht-file-path={os.path.join(st, 'dht.dat')}",
+                    f"--dht-file-path6={os.path.join(st, 'dht6.dat')}",
+                    "--dht-entry-point=dht.transmissionbt.com:6881",
+                    "--dht-entry-point6=dht.transmissionbt.com:6881",
+                    "--bt-tracker=" + ",".join(LT.PUBLIC_TRACKERS),
+                    "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=30"]
         self.seed_enabled = bool(seed)
         if seed:
             ratio = float(self.opts.get("seed_ratio", 1.0) or 1.0)
