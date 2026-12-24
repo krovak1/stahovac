@@ -42,7 +42,7 @@ from vzhled import (THEMES, THEME_ORDER, stylesheet, icon, icon_pixmap, Toggle, 
                     hline, vline)
 
 APP_NAME = "Stahovač"
-APP_VERSION = "3.9"
+APP_VERSION = "3.9.1"
 
 # ------------------------------------------------------------------ cesty
 

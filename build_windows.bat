@@ -5,7 +5,9 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 set PY=
-where py >nul 2>nul && set PY=py
+REM na GitHubu pouzit Python z actions/setup-python (spoustec py by vzal nejnovejsi, pro ktery chybi libtorrent)
+if defined CI where python >nul 2>nul && set PY=python
+if not defined PY where py >nul 2>nul && set PY=py
 if not defined PY where python >nul 2>nul && set PY=python
 if not defined PY (
     echo Python neni nainstalovany. https://www.python.org/
